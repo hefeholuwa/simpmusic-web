@@ -10,7 +10,9 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.simpmusic.gospel",
       "infoPlist": {
-        "UIBackgroundModes": ["audio"]
+        "UIBackgroundModes": [
+          "audio"
+        ]
       }
     },
     "android": {
@@ -25,6 +27,16 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "44922a1b-1c78-4f92-aab7-52a274c021fb"
+      }
+    },
+    "owner": "hefeh",
+    "plugins": [
+      "expo-audio",
+      "expo-asset"
+    ]
   }
 }

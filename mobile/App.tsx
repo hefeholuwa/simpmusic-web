@@ -4,6 +4,7 @@ import {
   FlatList,
   Image,
   Modal,
+  Platform,
   SafeAreaView,
   ScrollView,
   StatusBar,
@@ -14,7 +15,11 @@ import {
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Audio } from "expo-av";
+import {
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+} from "expo-audio";
 import {
   Disc3,
   Heart,
@@ -90,17 +95,23 @@ export default function App() {
   const [pickerTrack, setPickerTrack] = useState<TrackItem | null>(null);
 
   // Audio & Player state
-  const soundRef = useRef<Audio.Sound | null>(null);
+  const player = useAudioPlayer(null);
+  const playerStatus = useAudioPlayerStatus(player);
   const [currentTrack, setCurrentTrack] = useState<TrackItem | null>(null);
   const [queue, setQueue] = useState<TrackItem[]>([]);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isBuffering, setIsBuffering] = useState(false);
-  const [positionSec, setPositionSec] = useState(0);
-  const [durationSec, setDurationSec] = useState(0);
+  const [isResolvingStream, setIsResolvingStream] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<"off" | "all" | "one">("off");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isPlaying = playerStatus.playing;
+  const isBuffering = isResolvingStream || playerStatus.isBuffering;
+  const positionSec = playerStatus.currentTime || 0;
+  const durationSec =
+    playerStatus.duration > 0
+      ? playerStatus.duration
+      : currentTrack?.durationSeconds || 0;
 
   // Lyrics & Sleep Timer
   const [lyricsSynced, setLyricsSynced] = useState<LyricLine[]>([]);
@@ -112,10 +123,16 @@ export default function App() {
 
   // Configure background audio & load persisted library
   useEffect(() => {
-    Audio.setAudioModeAsync({
-      staysActiveInBackground: true,
-      playsInSilentModeIOS: true,
-      shouldDuckAndroid: true,
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      const style = document.createElement("style");
+      style.textContent =
+        "* { scrollbar-width: none; -ms-overflow-style: none; } *::-webkit-scrollbar { display: none; }";
+      document.head.appendChild(style);
+    }
+    setAudioModeAsync({
+      shouldPlayInBackground: true,
+      playsInSilentMode: true,
+      interruptionMode: "doNotMix",
     }).catch(() => {});
 
     AsyncStorage.multiGet([LIKED_KEY, RECENT_KEY, PLAYLISTS_KEY])
@@ -128,10 +145,6 @@ export default function App() {
         }
       })
       .catch(() => {});
-
-    return () => {
-      soundRef.current?.unloadAsync().catch(() => {});
-    };
   }, []);
 
   // Load Home Feed on mood change
@@ -191,9 +204,7 @@ export default function App() {
   const playTrack = useCallback(
     async (track: TrackItem, customQueue?: TrackItem[]) => {
       setCurrentTrack(track);
-      setIsBuffering(true);
-      setPositionSec(0);
-      setDurationSec(track.durationSeconds || 0);
+      setIsResolvingStream(true);
       setErrorMsg(null);
 
       if (customQueue && customQueue.length > 0) {
@@ -207,7 +218,6 @@ export default function App() {
         });
       }
 
-      // Save recent
       setRecentTracks((prev) => {
         const next = [
           track,
@@ -217,7 +227,6 @@ export default function App() {
         return next;
       });
 
-      // Fetch lyrics
       setLyricsLoading(true);
       setLyricsSynced([]);
       setLyricsPlain(null);
@@ -231,49 +240,37 @@ export default function App() {
         .finally(() => setLyricsLoading(false));
 
       try {
-        if (soundRef.current) {
-          await soundRef.current.unloadAsync();
-          soundRef.current = null;
-        }
         const streamUrl = await resolveMobileAudioUrl(track.videoId);
         if (!streamUrl) {
-          setIsBuffering(false);
-          setIsPlaying(false);
+          setIsResolvingStream(false);
           setErrorMsg("Could not resolve audio stream for this track.");
           return;
         }
 
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: streamUrl },
-          { shouldPlay: true },
-          (status) => {
-            if (!status.isLoaded) return;
-            setIsPlaying(status.isPlaying);
-            setIsBuffering(status.isBuffering);
-            setPositionSec((status.positionMillis || 0) / 1000);
-            if (status.durationMillis) {
-              setDurationSec(status.durationMillis / 1000);
-            }
-            if (status.didJustFinish) {
-              handleTrackEnded();
-            }
-          }
-        );
-        soundRef.current = sound;
+        player.replace({ uri: streamUrl });
+        player.play();
+        if (Platform.OS !== "web") {
+          try {
+            player.setActiveForLockScreen(true, {
+              title: track.title,
+              artist: track.artist,
+              artworkUrl: track.thumbnail || undefined,
+            });
+          } catch {}
+        }
       } catch {
-        setIsBuffering(false);
-        setIsPlaying(false);
         setErrorMsg("Playback error. Please try another track.");
+      } finally {
+        setIsResolvingStream(false);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [homeTracks]
+    [homeTracks, player]
   );
 
   const handleNext = useCallback(() => {
     if (!currentTrack || queue.length === 0) return;
     if (repeatMode === "one") {
-      soundRef.current?.setPositionAsync(0).then(() => soundRef.current?.playAsync());
+      player.seekTo(0).then(() => player.play());
       return;
     }
     if (shuffle && queue.length > 1) {
@@ -288,43 +285,44 @@ export default function App() {
     } else if (repeatMode === "all" && queue.length > 0) {
       playTrack(queue[0], queue);
     } else {
-      setIsPlaying(false);
+      player.pause();
     }
-  }, [currentTrack, queue, repeatMode, shuffle, playTrack]);
+  }, [currentTrack, queue, repeatMode, shuffle, playTrack, player]);
 
-  const handleTrackEnded = useCallback(() => {
+  useEffect(() => {
+    if (!playerStatus.didJustFinish) return;
     if (sleepEndOfTrack) {
       setSleepEndOfTrack(false);
-      setIsPlaying(false);
+      player.pause();
       return;
     }
     handleNext();
-  }, [sleepEndOfTrack, handleNext]);
+  }, [playerStatus.didJustFinish, sleepEndOfTrack, handleNext, player]);
 
   const handlePrev = useCallback(() => {
     if (positionSec > 3) {
-      soundRef.current?.setPositionAsync(0);
+      player.seekTo(0);
       return;
     }
     if (!currentTrack || queue.length === 0) return;
     const idx = queue.findIndex((t) => t.videoId === currentTrack.videoId);
     if (idx > 0) playTrack(queue[idx - 1], queue);
-  }, [positionSec, currentTrack, queue, playTrack]);
+  }, [positionSec, currentTrack, queue, playTrack, player]);
 
-  const togglePlay = useCallback(async () => {
-    if (!soundRef.current) return;
+  const togglePlay = useCallback(() => {
     if (isPlaying) {
-      await soundRef.current.pauseAsync();
+      player.pause();
     } else {
-      await soundRef.current.playAsync();
+      player.play();
     }
-  }, [isPlaying]);
+  }, [isPlaying, player]);
 
-  const handleSeek = useCallback(async (sec: number) => {
-    if (!soundRef.current) return;
-    await soundRef.current.setPositionAsync(Math.max(0, sec) * 1000);
-    setPositionSec(sec);
-  }, []);
+  const handleSeek = useCallback(
+    async (sec: number) => {
+      await player.seekTo(Math.max(0, sec));
+    },
+    [player]
+  );
 
   const toggleLike = (track: TrackItem) => {
     setLikedTracks((prev) => {
@@ -385,8 +383,7 @@ export default function App() {
   useEffect(() => {
     if (sleepSecondsLeft === null) return;
     if (sleepSecondsLeft <= 0) {
-      soundRef.current?.pauseAsync().catch(() => {});
-      setIsPlaying(false);
+      player.pause();
       setSleepSecondsLeft(null);
       return;
     }
@@ -394,7 +391,7 @@ export default function App() {
       setSleepSecondsLeft((prev) => (prev !== null ? prev - 1 : null));
     }, 1000);
     return () => clearTimeout(t);
-  }, [sleepSecondsLeft]);
+  }, [sleepSecondsLeft, player]);
 
   const activePlaylist =
     navTab === "playlist"
@@ -408,354 +405,386 @@ export default function App() {
   const quickPicks = homeTracks.slice(0, 6);
   const shelfTracks = homeTracks.slice(6);
 
+  const safeDuration =
+    durationSec > 0 ? durationSec : currentTrack?.durationSeconds || 0;
+  const progressPct =
+    safeDuration > 0 ? Math.min(100, (positionSec / safeDuration) * 100) : 0;
+
   return (
-    <SafeAreaView style={styles.root}>
+    <SafeAreaView style={styles.outerWrapper}>
       <StatusBar barStyle="light-content" />
 
-      {/* HOME TAB */}
-      {navTab === "home" && (
-        <View style={styles.screen}>
-          <View style={styles.topHeader}>
-            <View style={styles.brandRow}>
-              <View style={styles.brandDot}>
-                <Disc3 size={16} color="#000000" />
-              </View>
-              <Text style={styles.greeting}>{getGreeting()}</Text>
-            </View>
+      <View style={styles.mobileShell}>
+        {/* HOME TAB */}
+        {navTab === "home" && (
+          <View style={styles.screen}>
+            <View style={styles.ambientGlowGreen} />
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipsRow}
-            >
-              {MOOD_CHIPS.map((chip) => {
-                const active = selectedMood === chip.id;
-                return (
-                  <TouchableOpacity
-                    key={chip.id}
-                    onPress={() => setSelectedMood(chip.id)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        active && styles.chipTextActive,
-                      ]}
-                    >
-                      {chip.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {errorMsg && <Text style={styles.errorBanner}>{errorMsg}</Text>}
-
-          {loadingFeed ? (
-            <View style={styles.centerLoader}>
-              <ActivityIndicator size="large" color="#1DB954" />
-            </View>
-          ) : (
-            <FlatList
-              data={shelfTracks}
-              numColumns={2}
-              keyExtractor={(item) => item.videoId}
-              columnWrapperStyle={styles.gridRow}
-              contentContainerStyle={styles.feedContent}
-              onEndReached={handleLoadMore}
-              onEndReachedThreshold={0.4}
-              ListHeaderComponent={
-                <View>
-                  <View style={styles.quickGrid}>
-                    {quickPicks.map((t) => {
-                      const active = currentTrack?.videoId === t.videoId;
-                      return (
-                        <TouchableOpacity
-                          key={t.videoId}
-                          onPress={() => playTrack(t)}
-                          style={styles.quickCard}
-                        >
-                          <Image
-                            source={{ uri: t.thumbnail }}
-                            style={styles.quickThumb}
-                          />
-                          <Text
-                            style={[
-                              styles.quickTitle,
-                              active && { color: "#1DB954" },
-                            ]}
-                            numberOfLines={2}
-                          >
-                            {t.title}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                  <Text style={styles.sectionHeading}>Gospel & Worship</Text>
+            <View style={styles.topHeader}>
+              <View style={styles.brandRow}>
+                <View style={styles.brandDot}>
+                  <Disc3 size={16} color="#000000" />
                 </View>
-              }
-              renderItem={({ item }) => {
-                const active = currentTrack?.videoId === item.videoId;
-                const liked = likedTracks.some(
-                  (t) => t.videoId === item.videoId
-                );
-                return (
-                  <TouchableOpacity
-                    onPress={() => playTrack(item)}
-                    style={styles.albumCard}
-                  >
-                    <View>
-                      <Image
-                        source={{ uri: item.thumbnail }}
-                        style={styles.albumArt}
-                      />
-                      <TouchableOpacity
-                        onPress={() => setPickerTrack(item)}
-                        style={styles.cardPlusBtn}
+                <Text style={styles.greeting}>{getGreeting()}</Text>
+                <View style={styles.badgePill}>
+                  <Text style={styles.badgePillText}>GOSPEL</Text>
+                </View>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipsRow}
+              >
+                {MOOD_CHIPS.map((chip) => {
+                  const active = selectedMood === chip.id;
+                  return (
+                    <TouchableOpacity
+                      key={chip.id}
+                      onPress={() => setSelectedMood(chip.id)}
+                      style={[styles.chip, active && styles.chipActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}
                       >
-                        <ListPlus size={15} color="#FFFFFF" />
-                      </TouchableOpacity>
+                        {chip.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            {errorMsg && <Text style={styles.errorBanner}>{errorMsg}</Text>}
+
+            {loadingFeed ? (
+              <View style={styles.centerLoader}>
+                <ActivityIndicator size="large" color="#1DB954" />
+              </View>
+            ) : (
+              <FlatList
+                data={shelfTracks}
+                numColumns={2}
+                showsVerticalScrollIndicator={false}
+                keyExtractor={(item) => item.videoId}
+                columnWrapperStyle={styles.gridRow}
+                contentContainerStyle={styles.feedContent}
+                onEndReached={handleLoadMore}
+                onEndReachedThreshold={0.4}
+                ListHeaderComponent={
+                  <View>
+                    <View style={styles.quickGrid}>
+                      {quickPicks.map((t) => {
+                        const active = currentTrack?.videoId === t.videoId;
+                        return (
+                          <TouchableOpacity
+                            key={t.videoId}
+                            onPress={() => playTrack(t)}
+                            style={[
+                              styles.quickCard,
+                              active && styles.quickCardActive,
+                            ]}
+                          >
+                            <Image
+                              source={{ uri: t.thumbnail }}
+                              style={styles.quickThumb}
+                            />
+                            <Text
+                              style={[
+                                styles.quickTitle,
+                                active && { color: "#1DB954" },
+                              ]}
+                              numberOfLines={2}
+                            >
+                              {t.title}
+                            </Text>
+                            {active && (
+                              <View style={styles.activeDot} />
+                            )}
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
-                    <View style={styles.cardFooter}>
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          style={[
-                            styles.cardTitle,
-                            active && { color: "#1DB954" },
-                          ]}
-                          numberOfLines={2}
-                        >
-                          {item.title}
-                        </Text>
+                    <Text style={styles.sectionHeading}>Gospel & Worship</Text>
+                  </View>
+                }
+                renderItem={({ item }) => {
+                  const active = currentTrack?.videoId === item.videoId;
+                  const liked = likedTracks.some(
+                    (t) => t.videoId === item.videoId
+                  );
+                  return (
+                    <TouchableOpacity
+                      onPress={() => playTrack(item)}
+                      style={styles.albumCard}
+                    >
+                      <View>
+                        <Image
+                          source={{ uri: item.thumbnail }}
+                          style={styles.albumArt}
+                        />
+                        {active && (
+                          <View style={styles.playingBadge}>
+                            {isPlaying ? (
+                              <Pause size={14} color="#000" fill="#000" />
+                            ) : (
+                              <Play size={14} color="#000" fill="#000" />
+                            )}
+                          </View>
+                        )}
+                      </View>
+                      <Text
+                        style={[
+                          styles.cardTitle,
+                          active && { color: "#1DB954" },
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {item.title}
+                      </Text>
+                      <View style={styles.cardMetaRow}>
                         <Text style={styles.cardArtist} numberOfLines={1}>
                           {item.artist}
                         </Text>
+                        <View style={styles.cardIcons}>
+                          <TouchableOpacity
+                            onPress={() => setPickerTrack(item)}
+                            hitSlop={8}
+                          >
+                            <ListPlus size={14} color="#8E8E93" />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => toggleLike(item)}
+                            hitSlop={8}
+                          >
+                            <Heart
+                              size={14}
+                              color={liked ? "#1DB954" : "#8E8E93"}
+                              fill={liked ? "#1DB954" : "transparent"}
+                            />
+                          </TouchableOpacity>
+                        </View>
                       </View>
-                      <TouchableOpacity onPress={() => toggleLike(item)}>
+                    </TouchableOpacity>
+                  );
+                }}
+                ListFooterComponent={
+                  loadingMore ? (
+                    <ActivityIndicator
+                      style={{ marginVertical: 20 }}
+                      color="#1DB954"
+                    />
+                  ) : undefined
+                }
+              />
+            )}
+          </View>
+        )}
+
+        {/* SEARCH TAB */}
+        {navTab === "search" && (
+          <View style={styles.screen}>
+            <View style={styles.topHeader}>
+              <View style={styles.searchHeaderRow}>
+                <Text style={styles.greeting}>Search</Text>
+                <TouchableOpacity
+                  onPress={() => setGospelOnly((v) => !v)}
+                  style={[
+                    styles.gospelPill,
+                    gospelOnly && { backgroundColor: "#1DB954" },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.gospelPillText,
+                      gospelOnly && { color: "#000000" },
+                    ]}
+                  >
+                    Gospel Only
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.searchInputBox}>
+                <Search size={18} color="#B3B3B3" />
+                <TextInput
+                  value={query}
+                  onChangeText={setQuery}
+                  onSubmitEditing={handleSearch}
+                  returnKeyType="search"
+                  placeholder="Search gospel songs, worship, or artists..."
+                  placeholderTextColor="#888"
+                  style={styles.searchInput}
+                />
+                {query.length > 0 && (
+                  <TouchableOpacity onPress={() => setQuery("")}>
+                    <X size={18} color="#B3B3B3" />
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+
+            {loadingSearch ? (
+              <View style={styles.centerLoader}>
+                <ActivityIndicator size="large" color="#1DB954" />
+              </View>
+            ) : (
+              <FlatList
+                data={searchTracks}
+                showsVerticalScrollIndicator={false}
+                keyExtractor={(item) => item.videoId}
+                contentContainerStyle={{ padding: 16, paddingBottom: 150 }}
+                ListEmptyComponent={
+                  <View style={styles.emptyBox}>
+                    <Search size={32} color="#52525B" />
+                    <Text style={styles.emptyTitle}>Find your worship sound</Text>
+                    <Text style={styles.emptySub}>
+                      Search songs, choirs, soaking sessions, or artists.
+                    </Text>
+                  </View>
+                }
+                renderItem={({ item }) => {
+                  const active = currentTrack?.videoId === item.videoId;
+                  const liked = likedTracks.some(
+                    (t) => t.videoId === item.videoId
+                  );
+                  return (
+                    <TouchableOpacity
+                      onPress={() => playTrack(item)}
+                      style={[
+                        styles.listRow,
+                        active && styles.listRowActive,
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: item.thumbnail }}
+                        style={styles.listThumb}
+                      />
+                      <View style={styles.listMeta}>
+                        <Text
+                          style={[
+                            styles.listTitle,
+                            active && { color: "#1DB954" },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item.title}
+                        </Text>
+                        <Text style={styles.listArtist} numberOfLines={1}>
+                          {item.artist}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => setPickerTrack(item)}
+                        style={styles.rowBtn}
+                      >
+                        <ListPlus size={18} color="#B3B3B3" />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => toggleLike(item)}
+                        style={styles.rowBtn}
+                      >
                         <Heart
-                          size={16}
+                          size={18}
                           color={liked ? "#1DB954" : "#B3B3B3"}
                           fill={liked ? "#1DB954" : "transparent"}
                         />
                       </TouchableOpacity>
-                    </View>
-                  </TouchableOpacity>
-                );
-              }}
-              ListFooterComponent={
-                loadingMore ? (
-                  <ActivityIndicator
-                    style={{ marginVertical: 20 }}
-                    color="#1DB954"
-                  />
-                ) : undefined
-              }
-            />
-          )}
-        </View>
-      )}
-
-      {/* SEARCH TAB */}
-      {navTab === "search" && (
-        <View style={styles.screen}>
-          <View style={styles.topHeader}>
-            <View style={styles.searchHeaderRow}>
-              <Text style={styles.greeting}>Search</Text>
-              <TouchableOpacity
-                onPress={() => setGospelOnly((v) => !v)}
-                style={[
-                  styles.gospelPill,
-                  gospelOnly && { backgroundColor: "#1DB954" },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.gospelPillText,
-                    gospelOnly && { color: "#000000" },
-                  ]}
-                >
-                  Gospel Only
-                </Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.searchInputBox}>
-              <Search size={18} color="#B3B3B3" />
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                onSubmitEditing={handleSearch}
-                returnKeyType="search"
-                placeholder="Search gospel songs, worship, or artists..."
-                placeholderTextColor="#888"
-                style={styles.searchInput}
-              />
-              {query.length > 0 && (
-                <TouchableOpacity onPress={() => setQuery("")}>
-                  <X size={18} color="#B3B3B3" />
-                </TouchableOpacity>
-              )}
-            </View>
-          </View>
-
-          {loadingSearch ? (
-            <View style={styles.centerLoader}>
-              <ActivityIndicator size="large" color="#1DB954" />
-            </View>
-          ) : (
-            <FlatList
-              data={searchTracks}
-              keyExtractor={(item) => item.videoId}
-              contentContainerStyle={{ padding: 16, paddingBottom: 150 }}
-              renderItem={({ item }) => {
-                const active = currentTrack?.videoId === item.videoId;
-                const liked = likedTracks.some(
-                  (t) => t.videoId === item.videoId
-                );
-                return (
-                  <TouchableOpacity
-                    onPress={() => playTrack(item)}
-                    style={styles.listRow}
-                  >
-                    <Image
-                      source={{ uri: item.thumbnail }}
-                      style={styles.listThumb}
-                    />
-                    <View style={styles.listMeta}>
-                      <Text
-                        style={[
-                          styles.listTitle,
-                          active && { color: "#1DB954" },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {item.title}
-                      </Text>
-                      <Text style={styles.listArtist} numberOfLines={1}>
-                        {item.artist}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      onPress={() => setPickerTrack(item)}
-                      style={styles.rowBtn}
-                    >
-                      <ListPlus size={18} color="#B3B3B3" />
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => toggleLike(item)}
-                      style={styles.rowBtn}
-                    >
-                      <Heart
-                        size={18}
-                        color={liked ? "#1DB954" : "#B3B3B3"}
-                        fill={liked ? "#1DB954" : "transparent"}
-                      />
-                    </TouchableOpacity>
-                  </TouchableOpacity>
-                );
-              }}
-            />
-          )}
-        </View>
-      )}
-
-      {/* LIBRARY TAB */}
-      {navTab === "library" && (
-        <ScrollView
-          style={styles.screen}
-          contentContainerStyle={{ padding: 16, paddingBottom: 160 }}
-        >
-          <View style={styles.libHeader}>
-            <Text style={styles.greeting}>Your Library</Text>
-            <TouchableOpacity
-              onPress={() => setCreatingPlaylist((v) => !v)}
-              style={styles.iconCircle}
-            >
-              <Plus size={20} color="#FFFFFF" />
-            </TouchableOpacity>
+                  );
+                }}
+              />
+            )}
           </View>
+        )}
 
-          {creatingPlaylist && (
-            <View style={styles.newPlRow}>
-              <TextInput
-                value={newPlaylistName}
-                onChangeText={setNewPlaylistName}
-                placeholder="Playlist name..."
-                placeholderTextColor="#888"
-                style={styles.newPlInput}
-              />
-              <TouchableOpacity
-                onPress={handleCreatePlaylist}
-                style={styles.newPlSave}
-              >
-                <Text style={styles.newPlSaveText}>Save</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Custom Playlists */}
-          {playlists.map((pl) => (
-            <TouchableOpacity
-              key={pl.id}
-              onPress={() => {
-                setActivePlaylistId(pl.id);
-                setNavTab("playlist");
-              }}
-              style={styles.listRow}
+        {/* LIBRARY TAB */}
+        {navTab === "library" && (
+          <View style={styles.screen}>
+            <View style={styles.ambientGlowPurple} />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ padding: 16, paddingBottom: 160 }}
             >
-              <View style={[styles.listThumb, styles.plFallback]}>
-                <ListMusic size={20} color="#B3B3B3" />
-              </View>
-              <View style={styles.listMeta}>
-                <Text style={styles.listTitle}>{pl.name}</Text>
-                <Text style={styles.listArtist}>
-                  Playlist · {pl.tracks.length} songs
-                </Text>
-              </View>
-            </TouchableOpacity>
-          ))}
-
-          {/* Liked Songs */}
-          <Text style={[styles.sectionHeading, { marginTop: 18 }]}>
-            Liked Songs ({likedTracks.length})
-          </Text>
-          {likedTracks.map((item) => (
-            <TouchableOpacity
-              key={item.videoId}
-              onPress={() => playTrack(item, likedTracks)}
-              style={styles.listRow}
-            >
-              <Image
-                source={{ uri: item.thumbnail }}
-                style={styles.listThumb}
-              />
-              <View style={styles.listMeta}>
-                <Text style={styles.listTitle} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <Text style={styles.listArtist} numberOfLines={1}>
-                  {item.artist}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => toggleLike(item)}
-                style={styles.rowBtn}
-              >
-                <Heart size={18} color="#1DB954" fill="#1DB954" />
-              </TouchableOpacity>
-            </TouchableOpacity>
-          ))}
-
-          {recentTracks.length > 0 && (
-            <>
-              <Text style={[styles.sectionHeading, { marginTop: 18 }]}>
-                Recently Played
-              </Text>
-              {recentTracks.slice(0, 10).map((item) => (
+              <View style={styles.libHeader}>
+                <Text style={styles.greeting}>Your Library</Text>
                 <TouchableOpacity
-                  key={`rec-${item.videoId}`}
-                  onPress={() => playTrack(item)}
+                  onPress={() => setCreatingPlaylist((v) => !v)}
+                  style={styles.iconCircle}
+                >
+                  <Plus size={20} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
+
+              {creatingPlaylist && (
+                <View style={styles.newPlRow}>
+                  <TextInput
+                    value={newPlaylistName}
+                    onChangeText={setNewPlaylistName}
+                    placeholder="Playlist name..."
+                    placeholderTextColor="#888"
+                    style={styles.newPlInput}
+                  />
+                  <TouchableOpacity
+                    onPress={handleCreatePlaylist}
+                    style={styles.newPlSave}
+                  >
+                    <Text style={styles.newPlSaveText}>Save</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* Featured Liked Songs Card */}
+              <View style={styles.likedBanner}>
+                <View style={styles.likedIconBox}>
+                  <Heart size={24} color="#FFFFFF" fill="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.likedBannerTitle}>Liked Songs</Text>
+                  <Text style={styles.likedBannerSub}>
+                    Playlist · {likedTracks.length}{" "}
+                    {likedTracks.length === 1 ? "song" : "songs"}
+                  </Text>
+                </View>
+                {likedTracks.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => playTrack(likedTracks[0], likedTracks)}
+                    style={styles.likedPlayBtn}
+                  >
+                    <Play size={18} color="#000" fill="#000" />
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {/* Custom Playlists */}
+              {playlists.map((pl) => (
+                <TouchableOpacity
+                  key={pl.id}
+                  onPress={() => {
+                    setActivePlaylistId(pl.id);
+                    setNavTab("playlist");
+                  }}
+                  style={styles.listRow}
+                >
+                  <View style={[styles.listThumb, styles.plFallback]}>
+                    <ListMusic size={20} color="#B3B3B3" />
+                  </View>
+                  <View style={styles.listMeta}>
+                    <Text style={styles.listTitle}>{pl.name}</Text>
+                    <Text style={styles.listArtist}>
+                      Playlist · {pl.tracks.length} songs
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+
+              {/* Liked Tracks */}
+              {likedTracks.map((item) => (
+                <TouchableOpacity
+                  key={item.videoId}
+                  onPress={() => playTrack(item, likedTracks)}
                   style={styles.listRow}
                 >
                   <Image
@@ -770,225 +799,285 @@ export default function App() {
                       {item.artist}
                     </Text>
                   </View>
+                  <TouchableOpacity
+                    onPress={() => toggleLike(item)}
+                    style={styles.rowBtn}
+                  >
+                    <Heart size={18} color="#1DB954" fill="#1DB954" />
+                  </TouchableOpacity>
                 </TouchableOpacity>
               ))}
-            </>
-          )}
-        </ScrollView>
-      )}
 
-      {/* PLAYLIST DETAIL TAB */}
-      {navTab === "playlist" && activePlaylist && (
-        <ScrollView
-          style={styles.screen}
-          contentContainerStyle={{ padding: 16, paddingBottom: 160 }}
-        >
-          <View style={styles.libHeader}>
-            <TouchableOpacity onPress={() => setNavTab("library")}>
-              <Text style={{ color: "#1DB954", fontWeight: "700" }}>
-                Back to Library
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                persistPlaylists(
-                  playlists.filter((p) => p.id !== activePlaylist.id)
-                );
-                setNavTab("library");
-              }}
-            >
-              <Trash2 size={18} color="#B3B3B3" />
-            </TouchableOpacity>
+              {recentTracks.length > 0 && (
+                <>
+                  <Text style={[styles.sectionHeading, { marginTop: 22 }]}>
+                    Recently Played
+                  </Text>
+                  {recentTracks.slice(0, 10).map((item) => (
+                    <TouchableOpacity
+                      key={`rec-${item.videoId}`}
+                      onPress={() => playTrack(item)}
+                      style={styles.listRow}
+                    >
+                      <Image
+                        source={{ uri: item.thumbnail }}
+                        style={styles.listThumb}
+                      />
+                      <View style={styles.listMeta}>
+                        <Text style={styles.listTitle} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={styles.listArtist} numberOfLines={1}>
+                          {item.artist}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </>
+              )}
+            </ScrollView>
           </View>
-          <Text style={[styles.greeting, { marginBottom: 12 }]}>
-            {activePlaylist.name}
-          </Text>
-          {activePlaylist.tracks.length > 0 && (
-            <TouchableOpacity
-              onPress={() =>
-                playTrack(activePlaylist.tracks[0], activePlaylist.tracks)
-              }
-              style={styles.playAllBtn}
-            >
-              <Text style={styles.playAllText}>Play All</Text>
-            </TouchableOpacity>
-          )}
-          {activePlaylist.tracks.map((item) => (
-            <TouchableOpacity
-              key={item.videoId}
-              onPress={() => playTrack(item, activePlaylist.tracks)}
-              style={styles.listRow}
-            >
-              <Image
-                source={{ uri: item.thumbnail }}
-                style={styles.listThumb}
-              />
-              <View style={styles.listMeta}>
-                <Text style={styles.listTitle} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <Text style={styles.listArtist} numberOfLines={1}>
-                  {item.artist}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() =>
-                  persistPlaylists(
-                    playlists.map((p) =>
-                      p.id === activePlaylist.id
-                        ? {
-                            ...p,
-                            tracks: p.tracks.filter(
-                              (t) => t.videoId !== item.videoId
-                            ),
-                          }
-                        : p
-                    )
-                  )
-                }
-              >
-                <X size={18} color="#B3B3B3" />
-              </TouchableOpacity>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      )}
+        )}
 
-      {/* Add to Playlist Modal */}
-      <Modal visible={Boolean(pickerTrack)} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.pickerBox}>
+        {/* PLAYLIST DETAIL TAB */}
+        {navTab === "playlist" && activePlaylist && (
+          <ScrollView
+            style={styles.screen}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ padding: 16, paddingBottom: 160 }}
+          >
             <View style={styles.libHeader}>
-              <Text style={styles.sectionHeading}>Add to Playlist</Text>
-              <TouchableOpacity onPress={() => setPickerTrack(null)}>
-                <X size={20} color="#B3B3B3" />
+              <TouchableOpacity onPress={() => setNavTab("library")}>
+                <Text style={{ color: "#1DB954", fontWeight: "700" }}>
+                  Back to Library
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  persistPlaylists(
+                    playlists.filter((p) => p.id !== activePlaylist.id)
+                  );
+                  setNavTab("library");
+                }}
+              >
+                <Trash2 size={18} color="#B3B3B3" />
               </TouchableOpacity>
             </View>
-            {playlists.map((pl) => (
+            <Text style={[styles.greeting, { marginBottom: 12 }]}>
+              {activePlaylist.name}
+            </Text>
+            {activePlaylist.tracks.length > 0 && (
               <TouchableOpacity
-                key={pl.id}
                 onPress={() =>
-                  pickerTrack && handleAddTrackToPlaylist(pl.id, pickerTrack)
+                  playTrack(activePlaylist.tracks[0], activePlaylist.tracks)
                 }
-                style={styles.pickerRow}
+                style={styles.playAllBtn}
               >
-                <Text style={styles.listTitle}>{pl.name}</Text>
-                <Text style={styles.listArtist}>{pl.tracks.length}</Text>
+                <Text style={styles.playAllText}>Play All</Text>
+              </TouchableOpacity>
+            )}
+            {activePlaylist.tracks.map((item) => (
+              <TouchableOpacity
+                key={item.videoId}
+                onPress={() => playTrack(item, activePlaylist.tracks)}
+                style={styles.listRow}
+              >
+                <Image
+                  source={{ uri: item.thumbnail }}
+                  style={styles.listThumb}
+                />
+                <View style={styles.listMeta}>
+                  <Text style={styles.listTitle} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <Text style={styles.listArtist} numberOfLines={1}>
+                    {item.artist}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() =>
+                    persistPlaylists(
+                      playlists.map((p) =>
+                        p.id === activePlaylist.id
+                          ? {
+                              ...p,
+                              tracks: p.tracks.filter(
+                                (t) => t.videoId !== item.videoId
+                              ),
+                            }
+                          : p
+                      )
+                    )
+                  }
+                >
+                  <X size={18} color="#B3B3B3" />
+                </TouchableOpacity>
               </TouchableOpacity>
             ))}
-            <View style={styles.newPlRow}>
-              <TextInput
-                value={newPlaylistName}
-                onChangeText={setNewPlaylistName}
-                placeholder="New playlist name..."
-                placeholderTextColor="#888"
-                style={styles.newPlInput}
-              />
-              <TouchableOpacity
-                onPress={handleCreatePlaylist}
-                style={styles.newPlSave}
-              >
-                <Text style={styles.newPlSaveText}>Create</Text>
-              </TouchableOpacity>
+          </ScrollView>
+        )}
+
+        {/* Add to Playlist Modal */}
+        <Modal visible={Boolean(pickerTrack)} transparent animationType="fade">
+          <View style={styles.modalOverlay}>
+            <View style={styles.pickerBox}>
+              <View style={styles.libHeader}>
+                <Text style={styles.sectionHeading}>Add to Playlist</Text>
+                <TouchableOpacity onPress={() => setPickerTrack(null)}>
+                  <X size={20} color="#B3B3B3" />
+                </TouchableOpacity>
+              </View>
+              {playlists.map((pl) => (
+                <TouchableOpacity
+                  key={pl.id}
+                  onPress={() =>
+                    pickerTrack && handleAddTrackToPlaylist(pl.id, pickerTrack)
+                  }
+                  style={styles.pickerRow}
+                >
+                  <Text style={styles.listTitle}>{pl.name}</Text>
+                  <Text style={styles.listArtist}>{pl.tracks.length}</Text>
+                </TouchableOpacity>
+              ))}
+              <View style={styles.newPlRow}>
+                <TextInput
+                  value={newPlaylistName}
+                  onChangeText={setNewPlaylistName}
+                  placeholder="New playlist name..."
+                  placeholderTextColor="#888"
+                  style={styles.newPlInput}
+                />
+                <TouchableOpacity
+                  onPress={handleCreatePlaylist}
+                  style={styles.newPlSave}
+                >
+                  <Text style={styles.newPlSaveText}>Create</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
+        </Modal>
+
+        {/* FLOATING SPOTIFY MINI PLAYER */}
+        {currentTrack && (
+          <TouchableOpacity
+            activeOpacity={0.92}
+            onPress={() => setNowPlayingOpen(true)}
+            style={styles.miniPlayer}
+          >
+            <View style={styles.miniRow}>
+              <Image
+                source={{ uri: currentTrack.thumbnail }}
+                style={styles.miniThumb}
+              />
+              <View style={styles.miniMeta}>
+                <Text style={styles.miniTitle} numberOfLines={1}>
+                  {currentTrack.title}
+                </Text>
+                <Text style={styles.miniArtist} numberOfLines={1}>
+                  {currentTrack.artist}
+                </Text>
+              </View>
+              {(sleepEndOfTrack ||
+                (sleepSecondsLeft !== null && sleepSecondsLeft > 0)) && (
+                <Moon size={15} color="#1DB954" style={{ marginRight: 4 }} />
+              )}
+              <TouchableOpacity
+                onPress={() => toggleLike(currentTrack)}
+                style={styles.miniBtn}
+              >
+                <Heart
+                  size={18}
+                  color={isCurrentLiked ? "#1DB954" : "#B3B3B3"}
+                  fill={isCurrentLiked ? "#1DB954" : "transparent"}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={togglePlay} style={styles.miniBtn}>
+                {isBuffering ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : isPlaying ? (
+                  <Pause size={20} color="#FFFFFF" fill="#FFFFFF" />
+                ) : (
+                  <Play size={20} color="#FFFFFF" fill="#FFFFFF" />
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleNext} style={styles.miniBtn}>
+                <SkipForward size={20} color="#FFFFFF" fill="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+
+            {/* Bottom progress hairline */}
+            <View style={styles.miniProgressTrack}>
+              <View
+                style={[
+                  styles.miniProgressFill,
+                  { width: `${progressPct}%` },
+                ]}
+              />
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {/* BOTTOM TAB BAR */}
+        <View style={styles.tabBar}>
+          <TouchableOpacity
+            onPress={() => setNavTab("home")}
+            style={styles.tabBarItem}
+          >
+            <Home
+              size={22}
+              color={navTab === "home" ? "#FFFFFF" : "#8E8E93"}
+            />
+            <Text
+              style={[
+                styles.tabBarLabel,
+                navTab === "home" && { color: "#FFFFFF" },
+              ]}
+            >
+              Home
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setNavTab("search")}
+            style={styles.tabBarItem}
+          >
+            <Search
+              size={22}
+              color={navTab === "search" ? "#FFFFFF" : "#8E8E93"}
+            />
+            <Text
+              style={[
+                styles.tabBarLabel,
+                navTab === "search" && { color: "#FFFFFF" },
+              ]}
+            >
+              Search
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setNavTab("library")}
+            style={styles.tabBarItem}
+          >
+            <Library
+              size={22}
+              color={
+                navTab === "library" || navTab === "playlist"
+                  ? "#FFFFFF"
+                  : "#8E8E93"
+              }
+            />
+            <Text
+              style={[
+                styles.tabBarLabel,
+                (navTab === "library" || navTab === "playlist") && {
+                  color: "#FFFFFF",
+                },
+              ]}
+            >
+              Library
+            </Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
-
-      {/* FLOATING SPOTIFY MINI PLAYER */}
-      {currentTrack && (
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={() => setNowPlayingOpen(true)}
-          style={styles.miniPlayer}
-        >
-          <Image
-            source={{ uri: currentTrack.thumbnail }}
-            style={styles.miniThumb}
-          />
-          <View style={styles.miniMeta}>
-            <Text style={styles.miniTitle} numberOfLines={1}>
-              {currentTrack.title}
-            </Text>
-            <Text style={styles.miniArtist} numberOfLines={1}>
-              {currentTrack.artist}
-            </Text>
-          </View>
-          {(sleepEndOfTrack ||
-            (sleepSecondsLeft !== null && sleepSecondsLeft > 0)) && (
-            <Moon size={15} color="#1DB954" style={{ marginRight: 6 }} />
-          )}
-          <TouchableOpacity onPress={togglePlay} style={styles.miniBtn}>
-            {isBuffering ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : isPlaying ? (
-              <Pause size={20} color="#FFFFFF" fill="#FFFFFF" />
-            ) : (
-              <Play size={20} color="#FFFFFF" fill="#FFFFFF" />
-            )}
-          </TouchableOpacity>
-          <TouchableOpacity onPress={handleNext} style={styles.miniBtn}>
-            <SkipForward size={20} color="#FFFFFF" fill="#FFFFFF" />
-          </TouchableOpacity>
-        </TouchableOpacity>
-      )}
-
-      {/* BOTTOM TAB BAR */}
-      <View style={styles.tabBar}>
-        <TouchableOpacity
-          onPress={() => setNavTab("home")}
-          style={styles.tabBarItem}
-        >
-          <Home size={22} color={navTab === "home" ? "#FFFFFF" : "#B3B3B3"} />
-          <Text
-            style={[
-              styles.tabBarLabel,
-              navTab === "home" && { color: "#FFFFFF" },
-            ]}
-          >
-            Home
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setNavTab("search")}
-          style={styles.tabBarItem}
-        >
-          <Search
-            size={22}
-            color={navTab === "search" ? "#FFFFFF" : "#B3B3B3"}
-          />
-          <Text
-            style={[
-              styles.tabBarLabel,
-              navTab === "search" && { color: "#FFFFFF" },
-            ]}
-          >
-            Search
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setNavTab("library")}
-          style={styles.tabBarItem}
-        >
-          <Library
-            size={22}
-            color={
-              navTab === "library" || navTab === "playlist"
-                ? "#FFFFFF"
-                : "#B3B3B3"
-            }
-          />
-          <Text
-            style={[
-              styles.tabBarLabel,
-              (navTab === "library" || navTab === "playlist") && {
-                color: "#FFFFFF",
-              },
-            ]}
-          >
-            Library
-          </Text>
-        </TouchableOpacity>
       </View>
 
       {/* FULLSCREEN NOW PLAYING SHEET */}
@@ -1043,10 +1132,41 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#000000" },
-  screen: { flex: 1, backgroundColor: "#121212" },
-  topHeader: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
+  outerWrapper: {
+    flex: 1,
+    backgroundColor: "#000000",
+    alignItems: "center",
+  },
+  mobileShell: {
+    flex: 1,
+    width: "100%",
+    maxWidth: Platform.OS === "web" ? 460 : undefined,
+    backgroundColor: "#101012",
+    borderLeftWidth: Platform.OS === "web" ? 1 : 0,
+    borderRightWidth: Platform.OS === "web" ? 1 : 0,
+    borderColor: "rgba(255,255,255,0.08)",
+  },
+  screen: { flex: 1, backgroundColor: "#101012", overflow: "hidden" },
+  ambientGlowGreen: {
+    position: "absolute",
+    top: -60,
+    left: -40,
+    right: -40,
+    height: 220,
+    backgroundColor: "rgba(29,185,84,0.12)",
+    borderRadius: 160,
+  },
+  ambientGlowPurple: {
+    position: "absolute",
+    top: -60,
+    left: -40,
+    right: -40,
+    height: 220,
+    backgroundColor: "rgba(92,56,184,0.18)",
+    borderRadius: 160,
+  },
+  topHeader: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 14 },
   brandDot: {
     width: 28,
     height: 28,
@@ -1055,16 +1175,31 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  greeting: { color: "#FFFFFF", fontSize: 22, fontWeight: "800" },
+  greeting: { color: "#FFFFFF", fontSize: 22, fontWeight: "800", letterSpacing: -0.4 },
+  badgePill: {
+    marginLeft: "auto",
+    backgroundColor: "rgba(255,255,255,0.08)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  badgePillText: {
+    color: "#A1A1AA",
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 1.2,
+  },
   chipsRow: { gap: 8, paddingVertical: 4 },
   chip: {
-    backgroundColor: "rgba(255,255,255,0.1)",
+    backgroundColor: "rgba(255,255,255,0.08)",
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.06)",
   },
-  chipActive: { backgroundColor: "#FFFFFF" },
-  chipText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  chipActive: { backgroundColor: "#FFFFFF", borderColor: "#FFFFFF" },
+  chipText: { color: "#E4E4E7", fontSize: 12, fontWeight: "700" },
   chipTextActive: { color: "#000000" },
   errorBanner: {
     color: "#FCA5A5",
@@ -1081,54 +1216,81 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     justifyContent: "space-between",
     gap: 8,
-    marginBottom: 20,
+    marginBottom: 22,
   },
   quickCard: {
     width: "48.5%",
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "rgba(255,255,255,0.08)",
-    borderRadius: 6,
+    backgroundColor: "#1D1E22",
+    borderRadius: 8,
     overflow: "hidden",
     gap: 8,
     paddingRight: 8,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.05)",
   },
-  quickThumb: { width: 52, height: 52, backgroundColor: "#282828" },
+  quickCardActive: {
+    borderColor: "rgba(29,185,84,0.45)",
+    backgroundColor: "#222624",
+  },
+  quickThumb: { width: 54, height: 54, backgroundColor: "#282828" },
   quickTitle: { flex: 1, color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
-  sectionHeading: { color: "#FFFFFF", fontSize: 18, fontWeight: "800", marginBottom: 12 },
+  activeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#1DB954",
+  },
+  sectionHeading: {
+    color: "#FFFFFF",
+    fontSize: 18,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+    marginBottom: 12,
+  },
   gridRow: { justifyContent: "space-between", marginBottom: 12 },
   albumCard: {
     width: "48.5%",
-    backgroundColor: "#181818",
-    borderRadius: 8,
+    backgroundColor: "#18181B",
+    borderRadius: 10,
     padding: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.04)",
   },
   albumArt: {
     width: "100%",
     aspectRatio: 1,
-    borderRadius: 6,
+    borderRadius: 8,
     backgroundColor: "#282828",
     marginBottom: 8,
   },
-  cardPlusBtn: {
+  playingBadge: {
     position: "absolute",
-    top: 6,
+    bottom: 14,
     right: 6,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "rgba(0,0,0,0.65)",
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#1DB954",
     alignItems: "center",
     justifyContent: "center",
   },
-  cardFooter: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
-  cardTitle: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
-  cardArtist: { color: "#B3B3B3", fontSize: 11, marginTop: 2 },
+  cardTitle: { color: "#FFFFFF", fontSize: 13, fontWeight: "700", lineHeight: 17 },
+  cardMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+    marginTop: 4,
+  },
+  cardArtist: { flex: 1, color: "#A1A1AA", fontSize: 11 },
+  cardIcons: { flexDirection: "row", alignItems: "center", gap: 8 },
   searchHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 10,
+    marginBottom: 12,
   },
   gospelPill: {
     backgroundColor: "rgba(255,255,255,0.1)",
@@ -1140,24 +1302,37 @@ const styles = StyleSheet.create({
   searchInputBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#242424",
+    backgroundColor: "#222226",
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 10,
     gap: 8,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
   },
   searchInput: { flex: 1, color: "#FFFFFF", fontSize: 14 },
+  emptyBox: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 60,
+    gap: 8,
+  },
+  emptyTitle: { color: "#FFFFFF", fontSize: 15, fontWeight: "700", marginTop: 6 },
+  emptySub: { color: "#8E8E93", fontSize: 12, textAlign: "center" },
   listRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
     paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 8,
   },
+  listRowActive: { backgroundColor: "rgba(255,255,255,0.08)" },
   listThumb: { width: 48, height: 48, borderRadius: 6, backgroundColor: "#282828" },
   plFallback: { alignItems: "center", justifyContent: "center" },
   listMeta: { flex: 1 },
   listTitle: { color: "#FFFFFF", fontSize: 14, fontWeight: "600" },
-  listArtist: { color: "#B3B3B3", fontSize: 12, marginTop: 2 },
+  listArtist: { color: "#A1A1AA", fontSize: 12, marginTop: 2 },
   rowBtn: { padding: 6 },
   libHeader: {
     flexDirection: "row",
@@ -1170,6 +1345,35 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     backgroundColor: "rgba(255,255,255,0.1)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  likedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "#1C1B29",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: "rgba(124,93,249,0.3)",
+  },
+  likedIconBox: {
+    width: 52,
+    height: 52,
+    borderRadius: 8,
+    backgroundColor: "#5B38B8",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  likedBannerTitle: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
+  likedBannerSub: { color: "#A1A1AA", fontSize: 12, marginTop: 2 },
+  likedPlayBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#1DB954",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1203,10 +1407,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.7)",
     justifyContent: "center",
+    alignItems: "center",
     padding: 20,
   },
   pickerBox: {
-    backgroundColor: "#181818",
+    width: "100%",
+    maxWidth: 380,
+    backgroundColor: "#18181B",
     borderRadius: 14,
     padding: 16,
     borderWidth: 1,
@@ -1217,7 +1424,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingVertical: 10,
     paddingHorizontal: 12,
-    backgroundColor: "#242424",
+    backgroundColor: "#242428",
     borderRadius: 8,
     marginBottom: 6,
   },
@@ -1226,23 +1433,35 @@ const styles = StyleSheet.create({
     left: 8,
     right: 8,
     bottom: 62,
+    backgroundColor: "#202126",
+    borderRadius: 10,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+  },
+  miniRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#202026",
-    borderRadius: 10,
     padding: 8,
     gap: 10,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
   },
   miniThumb: { width: 42, height: 42, borderRadius: 6, backgroundColor: "#282828" },
   miniMeta: { flex: 1 },
   miniTitle: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
-  miniArtist: { color: "#B3B3B3", fontSize: 11 },
+  miniArtist: { color: "#A1A1AA", fontSize: 11 },
   miniBtn: { padding: 6 },
+  miniProgressTrack: {
+    height: 2,
+    width: "100%",
+    backgroundColor: "rgba(255,255,255,0.12)",
+  },
+  miniProgressFill: {
+    height: "100%",
+    backgroundColor: "#1DB954",
+  },
   tabBar: {
     height: 56,
-    backgroundColor: "#000000",
+    backgroundColor: "#09090B",
     borderTopWidth: 1,
     borderTopColor: "rgba(255,255,255,0.08)",
     flexDirection: "row",
@@ -1250,5 +1469,5 @@ const styles = StyleSheet.create({
     justifyContent: "space-around",
   },
   tabBarItem: { alignItems: "center", gap: 3 },
-  tabBarLabel: { color: "#B3B3B3", fontSize: 10, fontWeight: "600" },
+  tabBarLabel: { color: "#8E8E93", fontSize: 10, fontWeight: "600" },
 });
