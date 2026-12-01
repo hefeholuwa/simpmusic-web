@@ -91,6 +91,9 @@ export default function SimpMusicWebPage() {
   const [selectedMood, setSelectedMood] = useState<GospelMood>("all");
   const [greeting, setGreeting] = useState("Welcome");
   const [homeTracks, setHomeTracks] = useState<TrackItem[]>([]);
+  const [homePage, setHomePage] = useState(1);
+  const [homeHasMore, setHomeHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [searchTracks, setSearchTracks] = useState<TrackItem[]>([]);
   const [loadingFeed, setLoadingFeed] = useState(true);
   const [loadingSearch, setLoadingSearch] = useState(false);
@@ -108,6 +111,8 @@ export default function SimpMusicWebPage() {
   // Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [currentTrack, setCurrentTrack] = useState<TrackItem | null>(null);
   const [queue, setQueue] = useState<TrackItem[]>([]);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -206,6 +211,7 @@ export default function SimpMusicWebPage() {
   useEffect(() => {
     let cancelled = false;
     setLoadingFeed(true);
+    setHomePage(1);
     const params = new URLSearchParams();
     if (selectedMood !== "all") params.set("mood", selectedMood);
     const url = params.toString()
@@ -217,6 +223,7 @@ export default function SimpMusicWebPage() {
       .then((data) => {
         if (!cancelled) {
           setHomeTracks(Array.isArray(data.tracks) ? data.tracks : []);
+          setHomeHasMore(Boolean(data.hasMore));
         }
       })
       .catch(() => {
@@ -229,6 +236,51 @@ export default function SimpMusicWebPage() {
       cancelled = true;
     };
   }, [selectedMood]);
+
+  const handleLoadMoreHome = useCallback(async () => {
+    if (loadingMore || !homeHasMore || loadingFeed) return;
+    const nextPage = homePage + 1;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ page: String(nextPage) });
+      if (selectedMood !== "all") params.set("mood", selectedMood);
+      const res = await fetch(`/api/search?${params.toString()}`);
+      const data = await res.json();
+      const incoming: TrackItem[] = Array.isArray(data.tracks)
+        ? data.tracks
+        : [];
+      setHomeTracks((prev) => {
+        const seen = new Set(prev.map((t) => t.videoId));
+        return [...prev, ...incoming.filter((t) => !seen.has(t.videoId))];
+      });
+      setHomePage(nextPage);
+      setHomeHasMore(Boolean(data.hasMore));
+    } catch {
+      // Ignore load more error
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, homeHasMore, loadingFeed, homePage, selectedMood]);
+
+  // Endless scroll observer for Home feed
+  useEffect(() => {
+    if (navTab !== "home" || !homeHasMore || loadingFeed) return;
+    const target = loadMoreRef.current;
+    const root = mainScrollRef.current;
+    if (!target) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          handleLoadMoreHome();
+        }
+      },
+      { root, rootMargin: "400px" }
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [navTab, homeHasMore, loadingFeed, handleLoadMoreHome]);
 
   const handleSearch = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -804,7 +856,10 @@ export default function SimpMusicWebPage() {
         </aside>
 
         {/* Main Content Panel */}
-        <main className="relative flex-1 min-w-0 md:rounded-lg bg-[#121212] overflow-y-auto pb-36 md:pb-8">
+        <main
+          ref={mainScrollRef}
+          className="relative flex-1 min-w-0 md:rounded-lg bg-[#121212] overflow-y-auto pb-36 md:pb-8"
+        >
           {/* Dynamic Spotify-style Top Gradient Wash */}
           <div
             className="pointer-events-none absolute inset-x-0 top-0 h-72 transition-colors duration-1000"
@@ -1073,6 +1128,17 @@ export default function SimpMusicWebPage() {
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  setPlaylistPickerTrack(track);
+                                }}
+                                aria-label="Add to playlist"
+                                title="Add to playlist"
+                                className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-black/90 transition-all duration-200 cursor-pointer"
+                              >
+                                <ListPlus className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   if (isActive) togglePlay();
                                   else playTrack(track);
                                 }}
@@ -1095,10 +1161,10 @@ export default function SimpMusicWebPage() {
                               </button>
                             </div>
 
-                            <div className="flex items-start justify-between gap-1 min-w-0">
+                            <div className="flex items-start justify-between gap-1.5 min-w-0">
                               <div className="min-w-0 flex-1">
                                 <div
-                                  className={`text-sm font-bold truncate ${
+                                  className={`text-sm font-bold leading-snug line-clamp-2 ${
                                     isActive ? "text-[#1DB954]" : "text-white"
                                   }`}
                                 >
@@ -1108,39 +1174,39 @@ export default function SimpMusicWebPage() {
                                   {track.artist}
                                 </div>
                               </div>
-                              <div className="flex items-center shrink-0">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setPlaylistPickerTrack(track);
-                                  }}
-                                  aria-label="Add to playlist"
-                                  title="Add to playlist"
-                                  className="p-1 text-[#b3b3b3] hover:text-white transition opacity-0 group-hover:opacity-100"
-                                >
-                                  <ListPlus className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleLike(track);
-                                  }}
-                                  aria-label="Toggle like"
-                                  className="p-1 text-[#b3b3b3] hover:text-white transition"
-                                >
-                                  <Heart
-                                    className={`w-4 h-4 ${
-                                      liked
-                                        ? "fill-[#1DB954] text-[#1DB954]"
-                                        : ""
-                                    }`}
-                                  />
-                                </button>
-                              </div>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleLike(track);
+                                }}
+                                aria-label="Toggle like"
+                                className="p-1 text-[#b3b3b3] hover:text-white transition shrink-0"
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${
+                                    liked
+                                      ? "fill-[#1DB954] text-[#1DB954]"
+                                      : ""
+                                  }`}
+                                />
+                              </button>
                             </div>
                           </div>
                         );
                       })}
+                    </div>
+
+                    {/* Infinite scroll sentinel */}
+                    <div
+                      ref={loadMoreRef}
+                      className="flex justify-center pt-6 pb-2 min-h-[48px]"
+                    >
+                      {loadingMore && (
+                        <div className="flex items-center gap-2 text-xs text-[#b3b3b3]">
+                          <Loader2 className="w-4 h-4 animate-spin text-[#1DB954]" />
+                          <span>Loading more gospel tracks...</span>
+                        </div>
+                      )}
                     </div>
                   </section>
                 )}

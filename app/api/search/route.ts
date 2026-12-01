@@ -62,29 +62,87 @@ function extractTracksFromSearch(rawSearch: any, seen: Set<string>, out: TrackIt
   }
 }
 
-const MOOD_QUERIES: Record<string, string[]> = {
+const MOOD_QUERIES: Record<string, string[][]> = {
+  all: [
+    [
+      "CeCe Winans Kirk Franklin Tasha Cobbs",
+      "Hillsong Elevation Worship Maverick City",
+      "african gospel worship praise",
+    ],
+    [
+      "gospel choir live worship",
+      "Bethel Music Phil Wickham Brandon Lake",
+      "nigerian gospel praise worship",
+    ],
+    [
+      "Donnie McClurkin Yolanda Adams Fred Hammond",
+      "christian acoustic worship",
+      "Sinach Nathaniel Bassey Mercy Chinwo",
+    ],
+  ],
   soaking: [
-    "deep soaking worship prayer music",
-    "spontaneous worship soaking",
+    ["deep soaking worship prayer music", "spontaneous worship soaking"],
+    ["instrumental soaking worship piano", "UpperRoom soaking worship"],
   ],
   praise: [
-    "afro gospel praise worship upbeat",
-    "african gospel praise medley",
+    ["afro gospel praise worship upbeat", "african gospel praise medley"],
+    ["nigerian praise party gospel", "upbeat gospel celebration songs"],
   ],
   urban: [
-    "Kirk Franklin CeCe Winans Tasha Cobbs",
-    "Maverick City Music Chandler Moore",
+    ["Kirk Franklin CeCe Winans Tasha Cobbs", "Maverick City Music Chandler Moore"],
+    ["Travis Greene Jonathan McReynolds", "Kierra Sheard Jekalyn Carr"],
   ],
   hymns: [
-    "classic christian hymns worship",
-    "gospel choir traditional hymns",
+    ["classic christian hymns worship", "gospel choir traditional hymns"],
+    ["amazing grace hymns choir", "hymns of faith acoustic"],
   ],
 };
+
+const ENDLESS_THEMES = [
+  "grace worship",
+  "holy spirit worship",
+  "revival gospel",
+  "thanksgiving praise",
+  "victory gospel song",
+  "hallelujah worship",
+  "hosanna praise",
+  "surrender worship",
+  "peaceful worship",
+  "faith gospel",
+  "glory worship",
+  "anointing worship",
+  "mercy gospel",
+  "joyful praise",
+  "cross worship",
+  "heavenly worship",
+];
+
+function getQueriesForPage(mood: string, page: number): string[] {
+  const moodPages = MOOD_QUERIES[mood] || MOOD_QUERIES.all;
+  if (page <= moodPages.length) {
+    return moodPages[page - 1];
+  }
+  const offset = (page - moodPages.length - 1) * 2;
+  const t1 = ENDLESS_THEMES[offset % ENDLESS_THEMES.length];
+  const t2 = ENDLESS_THEMES[(offset + 1) % ENDLESS_THEMES.length];
+  const suffix =
+    mood === "soaking"
+      ? "soaking instrumental"
+      : mood === "praise"
+        ? "afro praise"
+        : mood === "urban"
+          ? "urban gospel"
+          : mood === "hymns"
+            ? "hymn choir"
+            : "gospel";
+  return [`${t1} ${suffix}`, `${t2} ${suffix}`];
+}
 
 export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams.get("q")?.trim() || "";
   const gospelOnly = request.nextUrl.searchParams.get("gospel") !== "false";
   const mood = request.nextUrl.searchParams.get("mood")?.trim() || "all";
+  const page = Math.max(1, Number(request.nextUrl.searchParams.get("page") || "1") || 1);
 
   try {
     const yt = await getInnertube();
@@ -93,14 +151,7 @@ export async function GET(request: NextRequest) {
       const tracks: TrackItem[] = [];
       const seen = new Set<string>();
 
-      const queries =
-        mood !== "all" && MOOD_QUERIES[mood]
-          ? MOOD_QUERIES[mood]
-          : [
-              "CeCe Winans Kirk Franklin Tasha Cobbs",
-              "Hillsong Elevation Worship Maverick City",
-              "african gospel worship praise",
-            ];
+      const queries = getQueriesForPage(mood, page);
 
       const results = await Promise.all(
         queries.map((mq) => yt.music.search(mq, { type: "song" }))
@@ -112,19 +163,25 @@ export async function GET(request: NextRequest) {
         return list;
       });
 
+      const limit = page === 1 ? 46 : 30;
       const maxLen = Math.max(...buckets.map((b) => b.length));
-      for (let i = 0; i < maxLen && tracks.length < 24; i++) {
+      for (let i = 0; i < maxLen && tracks.length < limit; i++) {
         for (const bucket of buckets) {
           const item = bucket[i];
           if (item && !seen.has(item.videoId)) {
             seen.add(item.videoId);
             tracks.push(item);
-            if (tracks.length >= 24) break;
+            if (tracks.length >= limit) break;
           }
         }
       }
 
-      return NextResponse.json({ tracks, mode: "home" });
+      return NextResponse.json({
+        tracks,
+        mode: "home",
+        page,
+        hasMore: tracks.length > 0,
+      });
     }
 
     const effectiveQuery = gospelOnly ? buildGospelQuery(q) : q;
