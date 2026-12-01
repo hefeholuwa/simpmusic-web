@@ -25,3 +25,12 @@ export interface DynamicPalette {
   vibrant: string;
   muted: string;
 }
+
+export type GospelMood = "all" | "soaking" | "praise" | "urban" | "hymns";
+
+export interface CustomPlaylist {
+  id: string;
+  name: string;
+  tracks: TrackItem[];
+  createdAt: number;
+}

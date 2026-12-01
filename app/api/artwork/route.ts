@@ -4,8 +4,10 @@ export const runtime = "nodejs";
 
 const ALLOWED_HOSTS = [
   "lh3.googleusercontent.com",
-  "i.ytimg.com",
+  "lh3.ggpht.com",
+  "yt3.googleusercontent.com",
   "yt3.ggpht.com",
+  "i.ytimg.com",
   "music.youtube.com",
 ];
 

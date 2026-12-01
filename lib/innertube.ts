@@ -20,7 +20,11 @@ export function getInnertube(): Promise<Innertube> {
 
 export function upgradeThumbnail(url?: string): string {
   if (!url) return "";
-  if (url.includes("lh3.googleusercontent.com") && url.includes("=w")) {
+  if (
+    (url.includes("lh3.googleusercontent.com") ||
+      url.includes("yt3.googleusercontent.com")) &&
+    url.includes("=w")
+  ) {
     return url.replace(/=w\d+-h\d+[^&]*/, "=w544-h544-l90-rj");
   }
   if (url.includes("i.ytimg.com")) {
@@ -75,13 +79,19 @@ export function mapMusicItemToTrack(item: any): TrackItem | null {
       ? item.duration.seconds
       : parseDurationToSeconds(durationText);
 
-  const thumbs = item?.thumbnails || item?.thumbnail?.contents || [];
+  const thumbs = Array.isArray(item?.thumbnails)
+    ? item.thumbnails
+    : Array.isArray(item?.thumbnail)
+      ? item.thumbnail
+      : Array.isArray(item?.thumbnail?.contents)
+        ? item.thumbnail.contents
+        : [];
+  const bestThumb =
+    thumbs.length > 0
+      ? [...thumbs].sort((a, b) => (b?.width || 0) - (a?.width || 0))[0]?.url
+      : "";
   const rawThumb =
-    Array.isArray(thumbs) && thumbs.length > 0
-      ? thumbs[thumbs.length - 1]?.url || thumbs[0]?.url
-      : typeof item?.thumbnail === "string"
-        ? item.thumbnail
-        : "";
+    bestThumb || (typeof item?.thumbnail === "string" ? item.thumbnail : "");
 
   return {
     videoId,

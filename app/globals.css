@@ -1,16 +1,26 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
 :root {
-  --bg-base: #09090b;
-  --bg-surface: #121216;
-  --bg-elevated: #1c1c22;
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --accent: #38bdf8;
+  --bg-base: #000000;
+  --bg-surface: #121212;
+  --bg-elevated: #181818;
+  --bg-highlight: #282828;
+  --text-primary: #ffffff;
+  --text-secondary: #b3b3b3;
+  --accent: #1db954;
 }
 
 * {
   box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 html,
@@ -21,6 +31,16 @@ body {
   padding: 0;
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Subtle tactile film grain overlay (fixed, pointer-events-none) */
+.noise-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0.028;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 /* Custom subtle scrollbars */
@@ -34,14 +54,54 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.24);
 }
 
+/* Sleek range slider */
 input[type="range"] {
   accent-color: #ffffff;
+}
+
+/* Equalizer bar animation for active track */
+@keyframes eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-1 {
+  animation: eq-bar 0.75s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+.animate-eq-2 {
+  animation: eq-bar 0.55s cubic-bezier(0.32, 0.72, 0, 1) infinite 0.15s;
+}
+.animate-eq-3 {
+  animation: eq-bar 0.85s cubic-bezier(0.32, 0.72, 0, 1) infinite 0.3s;
+}
+
+/* Lyrics vertical fade mask */
+.lyrics-mask {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 88%,
+    transparent 100%
+  );
 }
