@@ -56,6 +56,46 @@ const MOOD_CHIPS: { id: GospelMood; label: string }[] = [
   { id: "praise", label: "Praise & Afro-Gospel" },
   { id: "urban", label: "Urban Gospel" },
   { id: "hymns", label: "Hymns" },
+  { id: "bible", label: "Audio Bible" },
+  { id: "sermons", label: "Sermons" },
+  { id: "prayers", label: "Declarations & Prayers" },
+];
+
+const HOME_SHELVES: {
+  id: GospelMood;
+  title: string;
+  subtitle: string;
+}[] = [
+  {
+    id: "soaking",
+    title: "Soaking & Prayer",
+    subtitle: "Deep worship, instrumental prayer, and quiet time",
+  },
+  {
+    id: "praise",
+    title: "Praise & Afro-Gospel",
+    subtitle: "High-energy praise, Afro-gospel, and celebration",
+  },
+  {
+    id: "bible",
+    title: "Audio Bible & Scripture",
+    subtitle: "Listen to Psalms, Proverbs, Gospels, and dramatized scripture",
+  },
+  {
+    id: "sermons",
+    title: "Sermons & Teachings",
+    subtitle: "Full gospel messages, teachings, and faith-building sermons",
+  },
+  {
+    id: "prayers",
+    title: "Declarations & Prayers",
+    subtitle: "Morning devotions, prophetic declarations, and prayer sessions",
+  },
+  {
+    id: "hymns",
+    title: "Classic Hymns",
+    subtitle: "Timeless hymns and choir classics",
+  },
 ];
 
 function formatShortTime(sec: number): string {
@@ -91,6 +131,9 @@ export default function SimpMusicWebPage() {
   const [selectedMood, setSelectedMood] = useState<GospelMood>("all");
   const [greeting, setGreeting] = useState("Welcome");
   const [homeTracks, setHomeTracks] = useState<TrackItem[]>([]);
+  const [categoryShelves, setCategoryShelves] = useState<
+    Partial<Record<GospelMood, TrackItem[]>>
+  >({});
   const [homePage, setHomePage] = useState(1);
   const [homeHasMore, setHomeHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -124,6 +167,17 @@ export default function SimpMusicWebPage() {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<"off" | "all" | "one">("off");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingTab, setNowPlayingTab] = useState<
+    "player" | "lyrics" | "queue"
+  >("player");
+
+  const openNowPlaying = useCallback(
+    (tab: "player" | "lyrics" | "queue" = "player") => {
+      setNowPlayingTab(tab);
+      setNowPlayingOpen(true);
+    },
+    []
+  );
 
   // Sleep timer
   const [sleepSecondsLeft, setSleepSecondsLeft] = useState<number | null>(null);
@@ -236,6 +290,26 @@ export default function SimpMusicWebPage() {
       cancelled = true;
     };
   }, [selectedMood]);
+
+  // Load categorized shelves once on mount
+  useEffect(() => {
+    let cancelled = false;
+    HOME_SHELVES.forEach((shelf) => {
+      fetch(`/api/search?mood=${shelf.id}&page=1`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (!cancelled && Array.isArray(data.tracks) && data.tracks.length > 0) {
+            setCategoryShelves((prev) => ({ ...prev, [shelf.id]: data.tracks }));
+          }
+        })
+        .catch(() => {
+          // Ignore individual shelf prefetch errors
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleLoadMoreHome = useCallback(async () => {
     if (loadingMore || !homeHasMore || loadingFeed) return;
@@ -673,7 +747,7 @@ export default function SimpMusicWebPage() {
                 />
               </div>
               <span className="font-bold text-sm tracking-tight text-white">
-                SimpMusic
+                ZionSound
               </span>
             </div>
 
@@ -1086,12 +1160,108 @@ export default function SimpMusicWebPage() {
                   )}
                 </section>
 
+                {/* Categorized Horizontal Shelves */}
+                {selectedMood === "all" &&
+                  HOME_SHELVES.map((shelf) => {
+                    const tracks = categoryShelves[shelf.id] || [];
+                    if (tracks.length === 0) return null;
+                    return (
+                      <section key={shelf.id} aria-label={shelf.title}>
+                        <div className="flex items-center justify-between mb-4">
+                          <div>
+                            <h3 className="text-xl font-bold tracking-tight">
+                              {shelf.title}
+                            </h3>
+                            <p className="text-xs text-[#b3b3b3] mt-0.5">
+                              {shelf.subtitle}
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => setSelectedMood(shelf.id)}
+                            className="text-xs font-bold text-[#1DB954] hover:text-[#1ed760] transition cursor-pointer"
+                          >
+                            See all
+                          </button>
+                        </div>
+
+                        <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                          {tracks.slice(0, 10).map((track) => {
+                            const isActive =
+                              currentTrack?.videoId === track.videoId;
+                            return (
+                              <div
+                                key={track.videoId}
+                                onClick={() => playTrack(track, tracks)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    playTrack(track, tracks);
+                                  }
+                                }}
+                                className="group shrink-0 w-40 sm:w-44 rounded-lg bg-[#181818] hover:bg-[#282828] p-3 transition-colors duration-200 cursor-pointer flex flex-col"
+                              >
+                                <div className="relative aspect-square w-full rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] mb-2.5">
+                                  <ArtworkImage
+                                    src={track.thumbnail}
+                                    alt={track.title}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isActive) togglePlay();
+                                      else playTrack(track, tracks);
+                                    }}
+                                    aria-label={
+                                      isActive && isPlaying
+                                        ? `Pause ${track.title}`
+                                        : `Play ${track.title}`
+                                    }
+                                    className={`absolute bottom-2 right-2 w-10 h-10 rounded-full bg-[#1DB954] text-black flex items-center justify-center shadow-[0_8px_16px_rgba(0,0,0,0.5)] hover:scale-105 hover:bg-[#1ed760] transition-all duration-200 ${
+                                      isActive
+                                        ? "opacity-100 translate-y-0"
+                                        : "opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0"
+                                    }`}
+                                  >
+                                    {isActive && isPlaying ? (
+                                      <Pause className="w-4 h-4 fill-current" />
+                                    ) : (
+                                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                                    )}
+                                  </button>
+                                </div>
+                                <div
+                                  className={`text-sm font-bold truncate ${
+                                    isActive ? "text-[#1DB954]" : "text-white"
+                                  }`}
+                                >
+                                  {track.title}
+                                </div>
+                                <div className="text-xs text-[#b3b3b3] truncate mt-1">
+                                  {track.artist}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    );
+                  })}
+
                 {/* Square Album Art Shelf Grid */}
                 {shelfTracks.length > 0 && (
-                  <section aria-label="Gospel & Worship">
+                  <section aria-label="Trending Today">
                     <div className="flex items-center justify-between mb-4">
                       <h3 className="text-xl font-bold tracking-tight">
-                        Gospel &amp; Worship
+                        {selectedMood === "all"
+                          ? "Trending Today"
+                          : HOME_SHELVES.find((s) => s.id === selectedMood)
+                              ?.title ||
+                            MOOD_CHIPS.find((c) => c.id === selectedMood)
+                              ?.label ||
+                            "Trending Today"}
                       </h3>
                       <span className="text-xs font-semibold text-[#b3b3b3]">
                         {shelfTracks.length} picks
@@ -1530,7 +1700,7 @@ export default function SimpMusicWebPage() {
             {/* Left */}
             <div className="flex items-center gap-3 min-w-0 flex-1 md:flex-none md:w-[30%]">
               <button
-                onClick={() => setNowPlayingOpen(true)}
+                onClick={() => openNowPlaying("player")}
                 className="flex items-center gap-3 min-w-0 text-left cursor-pointer group"
               >
                 <ArtworkImage
@@ -1687,7 +1857,7 @@ export default function SimpMusicWebPage() {
               </button>
 
               <button
-                onClick={() => setNowPlayingOpen(true)}
+                onClick={() => openNowPlaying("lyrics")}
                 className="hidden sm:flex p-1.5 text-[#b3b3b3] hover:text-white transition cursor-pointer"
                 aria-label="Open lyrics"
                 title="Lyrics"
@@ -1696,7 +1866,7 @@ export default function SimpMusicWebPage() {
               </button>
 
               <button
-                onClick={() => setNowPlayingOpen(true)}
+                onClick={() => openNowPlaying("queue")}
                 className="hidden sm:flex p-1.5 text-[#b3b3b3] hover:text-white transition cursor-pointer"
                 aria-label="Open queue"
                 title="Queue"
@@ -1793,6 +1963,7 @@ export default function SimpMusicWebPage() {
       {currentTrack && (
         <NowPlayingModal
           open={nowPlayingOpen}
+          initialTab={nowPlayingTab}
           onClose={() => setNowPlayingOpen(false)}
           track={currentTrack}
           palette={palette}

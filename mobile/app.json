@@ -1,24 +1,27 @@
 {
   "expo": {
-    "name": "SimpMusic",
-    "slug": "simpmusic-mobile",
-    "version": "1.0.0",
+    "name": "ZionSound",
+    "slug": "zionsound",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#071A12"
+    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.simpmusic.gospel",
+      "bundleIdentifier": "com.zionsound.gospel",
       "infoPlist": {
-        "UIBackgroundModes": [
-          "audio"
-        ]
+        "UIBackgroundModes": ["audio"]
       }
     },
     "android": {
-      "package": "com.simpmusic.gospel",
+      "package": "com.zionsound.gospel",
       "adaptiveIcon": {
-        "backgroundColor": "#09090B",
+        "backgroundColor": "#071A12",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -33,7 +36,6 @@
         "projectId": "44922a1b-1c78-4f92-aab7-52a274c021fb"
       }
     },
-    "owner": "hefeh",
     "plugins": [
       "expo-audio",
       "expo-asset"

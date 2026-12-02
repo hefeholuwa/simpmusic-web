@@ -12,18 +12,69 @@ const YTMUSIC_CONTEXT = {
   },
 };
 
-const IOS_CONTEXT = {
+const VISIONOS_CONTEXT = {
   client: {
-    clientName: "IOS",
-    clientVersion: "19.29.1",
+    clientName: "VISIONOS",
+    clientVersion: "0.1",
     deviceMake: "Apple",
-    deviceModel: "iPhone16,2",
-    osName: "iOS",
-    osVersion: "17.5.1.21F90",
+    deviceModel: "RealityDevice14,1",
+    osName: "visionOS",
+    osVersion: "1.3.21O771",
     hl: "en",
     gl: "US",
   },
 };
+
+const IOS_CONTEXT = {
+  client: {
+    clientName: "IOS",
+    clientVersion: "20.10.4",
+    deviceMake: "Apple",
+    deviceModel: "iPhone16,2",
+    osName: "iPhone",
+    osVersion: "18.3.2.22D82",
+    hl: "en",
+    gl: "US",
+  },
+};
+
+const IOS_USER_AGENT =
+  "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+
+let cachedVisitorData: string | null = null;
+
+async function getVisitorData(): Promise<string | undefined> {
+  if (cachedVisitorData) return cachedVisitorData;
+  try {
+    const res = await fetch(
+      "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: "WEB",
+              clientVersion: "2.20250312.04.00",
+              hl: "en",
+              gl: "US",
+            },
+          },
+        }),
+      }
+    );
+    if (!res.ok) return undefined;
+    const data = await res.json();
+    const vd = data?.responseContext?.visitorData;
+    if (typeof vd === "string" && vd) {
+      cachedVisitorData = vd;
+      return vd;
+    }
+  } catch {
+    // Ignore visitor_id errors
+  }
+  return undefined;
+}
 
 const GOSPEL_KEYWORDS = [
   "gospel",
@@ -34,6 +85,17 @@ const GOSPEL_KEYWORDS = [
   "jesus",
   "christ",
   "holy spirit",
+  "god",
+  "lord",
+  "grace",
+  "mercy",
+  "hallelujah",
+  "halleluyah",
+  "hosanna",
+  "yahweh",
+  "jehovah",
+  "elohim",
+  "adonai",
   "adullam",
   "hillsong",
   "elevation",
@@ -48,24 +110,48 @@ const GOSPEL_KEYWORDS = [
   "cece winans",
   "kirk franklin",
   "theophilus sunday",
+  "sunmisola",
+  "victoria orenze",
+  "judikay",
+  "frank edwards",
+  "ada ehi",
+  "tim godfrey",
+  "limoblaze",
+  "chandler moore",
+  "brandon lake",
+  "phil wickham",
+  "kim walker",
+  "travis greene",
+  "jonathan mcreynolds",
+  "donnie mcclurkin",
+  "yolanda adams",
+  "fred hammond",
+  "upperroom",
+  "planetshakers",
+  "bible",
+  "psalm",
+  "proverbs",
+  "scripture",
+  "testament",
+  "sermon",
+  "preaching",
+  "prayer",
+  "declaration",
+  "prophetic",
+  "devotion",
 ];
+
+function isLikelyGospelTrack(track: TrackItem): boolean {
+  const haystack = `${track.title} ${track.artist} ${track.album || ""}`.toLowerCase();
+  return GOSPEL_KEYWORDS.some((kw) => haystack.includes(kw));
+}
 
 const MOOD_QUERIES: Record<GospelMood, string[][]> = {
   all: [
     [
-      "CeCe Winans Kirk Franklin Tasha Cobbs",
-      "Hillsong Elevation Worship Maverick City",
-      "african gospel worship praise",
-    ],
-    [
-      "gospel choir live worship",
-      "Bethel Music Phil Wickham Brandon Lake",
-      "nigerian gospel praise worship",
-    ],
-    [
-      "Donnie McClurkin Yolanda Adams Fred Hammond",
-      "christian acoustic worship",
-      "Sinach Nathaniel Bassey Mercy Chinwo",
+      "top gospel worship songs",
+      "new christian worship music",
+      "african gospel praise worship",
     ],
   ],
   soaking: [
@@ -83,6 +169,18 @@ const MOOD_QUERIES: Record<GospelMood, string[][]> = {
   hymns: [
     ["classic christian hymns worship", "gospel choir traditional hymns"],
     ["amazing grace hymns choir", "hymns of faith acoustic"],
+  ],
+  bible: [
+    ["Audio Bible KJV Psalms Proverbs", "Dramatized Audio Bible New Testament"],
+    ["Audio Bible Book of John Genesis", "NIV Audio Bible Romans Psalms"],
+  ],
+  sermons: [
+    ["christian sermon preaching full message", "Apostle Joshua Selman sermon"],
+    ["gospel teaching faith sermon", "Bishop David Oyedepo Pastor Jerry Eze"],
+  ],
+  prayers: [
+    ["morning prayer declarations prophetic", "midnight prayer warfare declarations"],
+    ["christian daily devotion prayer", "scripture declarations over your life"],
   ],
 };
 
@@ -213,6 +311,14 @@ async function rawYtMusicSearch(query: string): Promise<TrackItem[]> {
   return out;
 }
 
+function proxyArtworkIfWeb(url: string): string {
+  if (Platform.OS !== "web" || !url) return url;
+  if (url.startsWith("http://") || url.startsWith("https://")) {
+    return `${WEB_LOCAL_API}/api/artwork?url=${encodeURIComponent(url)}`;
+  }
+  return url;
+}
+
 export async function searchMobileSongs(
   query: string,
   gospelOnly: boolean
@@ -225,7 +331,8 @@ export async function searchMobileSongs(
     );
     if (!res.ok) return [];
     const data = await res.json();
-    return Array.isArray(data.tracks) ? data.tracks : [];
+    const raw: TrackItem[] = Array.isArray(data.tracks) ? data.tracks : [];
+    return raw.map((t) => ({ ...t, thumbnail: proxyArtworkIfWeb(t.thumbnail) }));
   }
   const lower = trimmed.toLowerCase();
   const effectiveQuery =
@@ -245,8 +352,9 @@ export async function fetchMobileHomeFeed(
     const res = await fetch(`${WEB_LOCAL_API}/api/search?${params.toString()}`);
     if (!res.ok) return { tracks: [], hasMore: false };
     const data = await res.json();
+    const raw: TrackItem[] = Array.isArray(data.tracks) ? data.tracks : [];
     return {
-      tracks: Array.isArray(data.tracks) ? data.tracks : [],
+      tracks: raw.map((t) => ({ ...t, thumbnail: proxyArtworkIfWeb(t.thumbnail) })),
       hasMore: Boolean(data.hasMore),
     };
   }
@@ -265,13 +373,17 @@ export async function fetchMobileHomeFeed(
   const buckets = await Promise.all(queries.map((q) => rawYtMusicSearch(q)));
   const tracks: TrackItem[] = [];
   const seen = new Set<string>();
-  const limit = page === 1 ? 40 : 25;
+  const limit = page === 1 ? 26 : 20;
   const maxLen = Math.max(0, ...buckets.map((b) => b.length));
 
   for (let i = 0; i < maxLen && tracks.length < limit; i++) {
     for (const bucket of buckets) {
       const item = bucket[i];
-      if (item && !seen.has(item.videoId)) {
+      if (
+        item &&
+        !seen.has(item.videoId) &&
+        (mood !== "all" || isLikelyGospelTrack(item))
+      ) {
         seen.add(item.videoId);
         tracks.push(item);
         if (tracks.length >= limit) break;
@@ -279,7 +391,7 @@ export async function fetchMobileHomeFeed(
     }
   }
 
-  return { tracks, hasMore: tracks.length > 0 };
+  return { tracks, hasMore: false };
 }
 
 export async function resolveMobileAudioUrl(
@@ -288,34 +400,58 @@ export async function resolveMobileAudioUrl(
   if (Platform.OS === "web") {
     return `${WEB_LOCAL_API}/api/stream?videoId=${encodeURIComponent(videoId)}`;
   }
-  try {
-    const res = await fetch(
-      "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent":
-            "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
-        },
-        body: JSON.stringify({
-          context: IOS_CONTEXT,
-          videoId,
-        }),
-      }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const formats: any[] = data?.streamingData?.adaptiveFormats || [];
-    const audioFormats = formats.filter(
-      (f) => typeof f?.mimeType === "string" && f.mimeType.startsWith("audio/") && f.url
-    );
-    const m4a =
-      audioFormats.find((f) => f.mimeType.includes("audio/mp4")) ||
-      audioFormats[0];
-    return m4a?.url || null;
-  } catch {
-    return null;
+
+  const visitorData = await getVisitorData();
+  const attempts = [
+    {
+      client: VISIONOS_CONTEXT.client,
+      ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    },
+    {
+      client: IOS_CONTEXT.client,
+      ua: IOS_USER_AGENT,
+    },
+  ];
+
+  for (const attempt of attempts) {
+    try {
+      const res = await fetch(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": attempt.ua,
+            ...(visitorData ? { "X-Goog-Visitor-Id": visitorData } : {}),
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                ...attempt.client,
+                ...(visitorData ? { visitorData } : {}),
+              },
+            },
+            videoId,
+          }),
+        }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const formats: any[] = data?.streamingData?.adaptiveFormats || [];
+      const audioFormats = formats.filter(
+        (f) =>
+          typeof f?.mimeType === "string" &&
+          f.mimeType.startsWith("audio/") &&
+          f.url
+      );
+      const m4a =
+        audioFormats.find((f) => f.mimeType.includes("audio/mp4")) ||
+        audioFormats[0];
+      if (m4a?.url) return m4a.url;
+    } catch {
+      // Try next client
+    }
   }
+  return null;
 }

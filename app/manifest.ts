@@ -2,14 +2,14 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "SimpMusic Web",
-    short_name: "SimpMusic",
+    name: "ZionSound",
+    short_name: "ZionSound",
     description:
       "Gospel and worship music player with synced lyrics and dynamic theming",
     start_url: "/",
     display: "standalone",
     background_color: "#000000",
-    theme_color: "#1DB954",
+    theme_color: "#F5C451",
     icons: [
       {
         src: "/icon-192.png",

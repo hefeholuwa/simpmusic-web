@@ -13,6 +13,17 @@ const GOSPEL_KEYWORDS = [
   "jesus",
   "christ",
   "holy spirit",
+  "god",
+  "lord",
+  "grace",
+  "mercy",
+  "hallelujah",
+  "halleluyah",
+  "hosanna",
+  "yahweh",
+  "jehovah",
+  "elohim",
+  "adonai",
   "adullam",
   "hillsong",
   "elevation",
@@ -27,7 +38,41 @@ const GOSPEL_KEYWORDS = [
   "cece winans",
   "kirk franklin",
   "theophilus sunday",
+  "sunmisola",
+  "victoria orenze",
+  "judikay",
+  "frank edwards",
+  "ada ehi",
+  "tim godfrey",
+  "limoblaze",
+  "chandler moore",
+  "brandon lake",
+  "phil wickham",
+  "kim walker",
+  "travis greene",
+  "jonathan mcreynolds",
+  "donnie mcclurkin",
+  "yolanda adams",
+  "fred hammond",
+  "upperroom",
+  "planetshakers",
+  "bible",
+  "psalm",
+  "proverbs",
+  "scripture",
+  "testament",
+  "sermon",
+  "preaching",
+  "prayer",
+  "declaration",
+  "prophetic",
+  "devotion",
 ];
+
+function isLikelyGospelTrack(track: TrackItem): boolean {
+  const haystack = `${track.title} ${track.artist} ${track.album || ""}`.toLowerCase();
+  return GOSPEL_KEYWORDS.some((kw) => haystack.includes(kw));
+}
 
 function buildGospelQuery(raw: string): string {
   const lower = raw.toLowerCase();
@@ -65,19 +110,9 @@ function extractTracksFromSearch(rawSearch: any, seen: Set<string>, out: TrackIt
 const MOOD_QUERIES: Record<string, string[][]> = {
   all: [
     [
-      "CeCe Winans Kirk Franklin Tasha Cobbs",
-      "Hillsong Elevation Worship Maverick City",
-      "african gospel worship praise",
-    ],
-    [
-      "gospel choir live worship",
-      "Bethel Music Phil Wickham Brandon Lake",
-      "nigerian gospel praise worship",
-    ],
-    [
-      "Donnie McClurkin Yolanda Adams Fred Hammond",
-      "christian acoustic worship",
-      "Sinach Nathaniel Bassey Mercy Chinwo",
+      "top gospel worship songs",
+      "new christian worship music",
+      "african gospel praise worship",
     ],
   ],
   soaking: [
@@ -95,6 +130,18 @@ const MOOD_QUERIES: Record<string, string[][]> = {
   hymns: [
     ["classic christian hymns worship", "gospel choir traditional hymns"],
     ["amazing grace hymns choir", "hymns of faith acoustic"],
+  ],
+  bible: [
+    ["Audio Bible KJV Psalms Proverbs", "Dramatized Audio Bible New Testament"],
+    ["Audio Bible Book of John Genesis", "NIV Audio Bible Romans Psalms"],
+  ],
+  sermons: [
+    ["christian sermon preaching full message", "Apostle Joshua Selman sermon"],
+    ["gospel teaching faith sermon", "Bishop David Oyedepo Pastor Jerry Eze"],
+  ],
+  prayers: [
+    ["morning prayer declarations prophetic", "midnight prayer warfare declarations"],
+    ["christian daily devotion prayer", "scripture declarations over your life"],
   ],
 };
 
@@ -163,12 +210,16 @@ export async function GET(request: NextRequest) {
         return list;
       });
 
-      const limit = page === 1 ? 46 : 30;
+      const limit = page === 1 ? 26 : 20;
       const maxLen = Math.max(...buckets.map((b) => b.length));
       for (let i = 0; i < maxLen && tracks.length < limit; i++) {
         for (const bucket of buckets) {
           const item = bucket[i];
-          if (item && !seen.has(item.videoId)) {
+          if (
+            item &&
+            !seen.has(item.videoId) &&
+            (mood !== "all" || isLikelyGospelTrack(item))
+          ) {
             seen.add(item.videoId);
             tracks.push(item);
             if (tracks.length >= limit) break;
@@ -180,7 +231,7 @@ export async function GET(request: NextRequest) {
         tracks,
         mode: "home",
         page,
-        hasMore: tracks.length > 0,
+        hasMore: false,
       });
     }
 

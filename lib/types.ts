@@ -26,7 +26,15 @@ export interface DynamicPalette {
   muted: string;
 }
 
-export type GospelMood = "all" | "soaking" | "praise" | "urban" | "hymns";
+export type GospelMood =
+  | "all"
+  | "soaking"
+  | "praise"
+  | "urban"
+  | "hymns"
+  | "bible"
+  | "sermons"
+  | "prayers";
 
 export interface CustomPlaylist {
   id: string;

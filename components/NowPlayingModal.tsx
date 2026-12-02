@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -30,6 +30,7 @@ export type SleepTimerOption =
 
 interface NowPlayingModalProps {
   open: boolean;
+  initialTab?: "player" | "lyrics" | "queue";
   onClose: () => void;
   track: TrackItem;
   palette: DynamicPalette;
@@ -69,6 +70,7 @@ function formatTime(sec: number): string {
 
 export default function NowPlayingModal({
   open,
+  initialTab = "player",
   onClose,
   track,
   palette,
@@ -102,6 +104,19 @@ export default function NowPlayingModal({
   const [mobileTab, setMobileTab] = useState<"player" | "lyrics" | "queue">("player");
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    if (initialTab === "lyrics") {
+      setRightTab("lyrics");
+      setMobileTab("lyrics");
+    } else if (initialTab === "queue") {
+      setRightTab("queue");
+      setMobileTab("queue");
+    } else {
+      setMobileTab("player");
+    }
+  }, [open, initialTab]);
+
   if (!open) return null;
 
   const safeDuration = duration > 0 ? duration : track.durationSeconds || 0;
@@ -113,7 +128,8 @@ export default function NowPlayingModal({
     <div
       className="fixed inset-0 z-50 flex flex-col bg-[#070709] text-white transition-colors duration-700 overflow-hidden"
       style={{
-        background: `radial-gradient(ellipse 80% 60% at 18% 22%, ${palette.vibrant}40 0%, transparent 60%), radial-gradient(ellipse 70% 70% at 85% 80%, ${palette.dominant}55 0%, transparent 65%), linear-gradient(165deg, ${palette.dominant}dd 0%, ${palette.muted}ee 48%, #070709 100%)`,
+        backgroundColor: "#070709",
+        backgroundImage: `radial-gradient(ellipse 80% 60% at 18% 22%, ${palette.vibrant}40 0%, transparent 60%), radial-gradient(ellipse 70% 70% at 85% 80%, ${palette.dominant}55 0%, transparent 65%), linear-gradient(165deg, ${palette.dominant}dd 0%, ${palette.muted}ee 48%, #070709 100%)`,
       }}
     >
       {/* Top header */}

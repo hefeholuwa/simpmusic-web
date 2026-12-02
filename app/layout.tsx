@@ -17,13 +17,13 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SimpMusic Web",
+  title: "ZionSound",
   description:
     "Gospel and worship music player with dynamic artwork theming and synced lyrics",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "SimpMusic",
+    title: "ZionSound",
   },
 };
 
