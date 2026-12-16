@@ -69,6 +69,81 @@ const GOSPEL_KEYWORDS = [
   "devotion",
 ];
 
+const BIBLE_BOOK_WORDS = [
+  "genesis", "exodus", "leviticus", "numbers", "deuteronomy", "joshua", "judges", "ruth",
+  "samuel", "kings", "chronicles", "ezra", "nehemiah", "esther", "job", "psalm", "proverbs",
+  "ecclesiastes", "solomon", "isaiah", "jeremiah", "lamentations", "ezekiel", "daniel",
+  "hosea", "joel", "amos", "obadiah", "jonah", "micah", "nahum", "habakkuk", "zephaniah",
+  "haggai", "zechariah", "malachi", "matthew", "mark", "luke", "john", "acts", "romans",
+  "corinthians", "galatians", "ephesians", "philippians", "colossians", "thessalonians",
+  "timothy", "titus", "philemon", "hebrews", "james", "peter", "jude", "revelation",
+  "kjv", "niv", "esv", "nlt", "nkjv", "bible",
+];
+
+function isRealBibleTrack(track: TrackItem): boolean {
+  const title = track.title.toLowerCase();
+  if (
+    title.includes("introduction") ||
+    title.includes("preface") ||
+    title.includes("copyright") ||
+    title === "chapter one"
+  ) {
+    return false;
+  }
+  if (track.durationSeconds !== undefined && track.durationSeconds < 90) {
+    return false;
+  }
+  return BIBLE_BOOK_WORDS.some((b) => title.includes(b));
+}
+
+function isRealPraiseTrack(track: TrackItem): boolean {
+  const title = track.title.toLowerCase();
+  if (
+    title.includes("mixtape") ||
+    title.includes("full mix") ||
+    title.includes("playlist 202") ||
+    title.includes("praise mix 202")
+  ) {
+    return false;
+  }
+  if (track.durationSeconds !== undefined && track.durationSeconds > 900) {
+    return false;
+  }
+  return true;
+}
+
+function isRealHymnTrack(track: TrackItem): boolean {
+  const title = track.title.toLowerCase();
+  if (title.includes("soaking") || title.includes("mixtape")) {
+    return false;
+  }
+  if (track.durationSeconds !== undefined && track.durationSeconds > 900) {
+    return false;
+  }
+  return true;
+}
+
+function isRealPrayerTrack(track: TrackItem): boolean {
+  const haystack = `${track.title} ${track.artist}`.toLowerCase();
+  return [
+    "prayer",
+    "pray",
+    "declaration",
+    "decree",
+    "prophetic",
+    "devotion",
+    "warfare",
+    "intercession",
+    "psalm",
+    "nsppd",
+    "selman",
+    "olukoya",
+    "osayi",
+    "jerry eze",
+    "exhortation",
+  ].some((kw) => haystack.includes(kw));
+}
+
 function isLikelyGospelTrack(track: TrackItem): boolean {
   const haystack = `${track.title} ${track.artist} ${track.album || ""}`.toLowerCase();
   return GOSPEL_KEYWORDS.some((kw) => haystack.includes(kw));
@@ -116,32 +191,68 @@ const MOOD_QUERIES: Record<string, string[][]> = {
     ],
   ],
   soaking: [
-    ["deep soaking worship prayer music", "spontaneous worship soaking"],
-    ["instrumental soaking worship piano", "UpperRoom soaking worship"],
+    [
+      "Theophilus Sunday Dunsin Oyekan Victoria Orenze worship",
+      "UpperRoom soaking worship live",
+      "Yinka Okeleye Sunmisola Agbebi worship",
+    ],
+    [
+      "William Augusto soaking in His presence",
+      "Bethel Music spontaneous worship",
+    ],
   ],
   praise: [
-    ["afro gospel praise worship upbeat", "african gospel praise medley"],
-    ["nigerian praise party gospel", "upbeat gospel celebration songs"],
+    [
+      "Mercy Chinwo Moses Bliss Limoblaze",
+      "Tim Godfrey Frank Edwards Ada Ehi",
+      "Nathaniel Bassey Sinach Eben praise",
+    ],
+    [
+      "Bidemi Olaoba Tope Alabi Neon Adejo",
+      "Joe Praize Judikay Prospa Ochimana",
+    ],
   ],
   urban: [
     ["Kirk Franklin CeCe Winans Tasha Cobbs", "Maverick City Music Chandler Moore"],
     ["Travis Greene Jonathan McReynolds", "Kierra Sheard Jekalyn Carr"],
   ],
   hymns: [
-    ["classic christian hymns worship", "gospel choir traditional hymns"],
-    ["amazing grace hymns choir", "hymns of faith acoustic"],
+    [
+      "Amazing Grace How Great Thou Art gospel hymn",
+      "It Is Well With My Soul Great Is Thy Faithfulness hymn",
+      "Blessed Assurance Holy Holy Holy choir hymn",
+    ],
+    [
+      "traditional christian hymns choir",
+      "In Christ Alone Be Thou My Vision hymn",
+    ],
   ],
   bible: [
-    ["Audio Bible KJV Psalms Proverbs", "Dramatized Audio Bible New Testament"],
-    ["Audio Bible Book of John Genesis", "NIV Audio Bible Romans Psalms"],
+    [
+      "Audio Bible Book of Psalms KJV",
+      "Audio Bible Book of John KJV",
+      "Audio Bible Book of Genesis KJV",
+    ],
+    [
+      "Audio Bible Book of Proverbs KJV",
+      "Audio Bible Book of Romans KJV",
+      "Audio Bible Book of Matthew KJV",
+    ],
   ],
   sermons: [
     ["christian sermon preaching full message", "Apostle Joshua Selman sermon"],
     ["gospel teaching faith sermon", "Bishop David Oyedepo Pastor Jerry Eze"],
   ],
   prayers: [
-    ["morning prayer declarations prophetic", "midnight prayer warfare declarations"],
-    ["christian daily devotion prayer", "scripture declarations over your life"],
+    [
+      "Pastor Jerry Eze NSPPD prayer declarations",
+      "Apostle Joshua Selman prophetic declarations prayer",
+      "morning prayer declarations scripture",
+    ],
+    [
+      "midnight warfare prayer Dr D.K Olukoya",
+      "christian daily devotion prayer",
+    ],
   ],
 };
 
@@ -201,7 +312,9 @@ export async function GET(request: NextRequest) {
       const queries = getQueriesForPage(mood, page);
 
       const results = await Promise.all(
-        queries.map((mq) => yt.music.search(mq, { type: "song" }))
+        queries.map((mq) =>
+          yt.music.search(mq, { type: mood === "bible" ? "video" : "song" })
+        )
       );
 
       const buckets: TrackItem[][] = results.map((res) => {
@@ -210,7 +323,7 @@ export async function GET(request: NextRequest) {
         return list;
       });
 
-      const limit = page === 1 ? 26 : 20;
+      const limit = mood === "all" ? 26 : page === 1 ? 60 : 40;
       const maxLen = Math.max(...buckets.map((b) => b.length));
       for (let i = 0; i < maxLen && tracks.length < limit; i++) {
         for (const bucket of buckets) {
@@ -218,7 +331,11 @@ export async function GET(request: NextRequest) {
           if (
             item &&
             !seen.has(item.videoId) &&
-            (mood !== "all" || isLikelyGospelTrack(item))
+            (mood !== "all" || isLikelyGospelTrack(item)) &&
+            (mood !== "bible" || isRealBibleTrack(item)) &&
+            (mood !== "praise" || isRealPraiseTrack(item)) &&
+            (mood !== "hymns" || isRealHymnTrack(item)) &&
+            (mood !== "prayers" || isRealPrayerTrack(item))
           ) {
             seen.add(item.videoId);
             tracks.push(item);
@@ -231,7 +348,7 @@ export async function GET(request: NextRequest) {
         tracks,
         mode: "home",
         page,
-        hasMore: false,
+        hasMore: mood !== "all" && tracks.length >= 10,
       });
     }
 

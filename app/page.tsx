@@ -35,6 +35,12 @@ import type {
   TrackItem,
 } from "@/lib/types";
 import { extractPaletteFromImage } from "@/lib/colorExtract";
+import {
+  BIBLE_BOOKS,
+  getBibleChapterTracks,
+  type BibleBook,
+  type BibleTranslation,
+} from "@/lib/bibleBooks";
 import NowPlayingModal, {
   type SleepTimerOption,
 } from "@/components/NowPlayingModal";
@@ -134,6 +140,12 @@ export default function SimpMusicWebPage() {
   const [categoryShelves, setCategoryShelves] = useState<
     Partial<Record<GospelMood, TrackItem[]>>
   >({});
+  const [bibleTranslation, setBibleTranslation] =
+    useState<BibleTranslation>("KJV");
+  const [bibleTestament, setBibleTestament] = useState<"Old" | "New">("Old");
+  const [selectedBibleBook, setSelectedBibleBook] = useState<BibleBook>(
+    BIBLE_BOOKS[18]
+  );
   const [homePage, setHomePage] = useState(1);
   const [homeHasMore, setHomeHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -424,7 +436,9 @@ export default function SimpMusicWebPage() {
       const audio = audioRef.current;
       if (audio) {
         setErrorMsg(null);
-        audio.src = `/api/stream?videoId=${encodeURIComponent(track.videoId)}`;
+        audio.src =
+          track.audioUrl ||
+          `/api/stream?videoId=${encodeURIComponent(track.videoId)}`;
         audio
           .play()
           .then(() => {
@@ -1159,6 +1173,119 @@ export default function SimpMusicWebPage() {
                     </div>
                   )}
                 </section>
+
+                {/* 66-Book KJV Audio Bible Browser */}
+                {selectedMood === "bible" && (
+                  <section
+                    aria-label="KJV Audio Bible Books"
+                    className="rounded-xl bg-[#181818] border border-white/10 p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-bold text-white">
+                          {bibleTranslation === "WEB"
+                            ? "World English Bible (All 66 Books · 1,189 Chapters)"
+                            : "KJV Audio Bible (All 66 Books · 1,189 Chapters)"}
+                        </h3>
+                        <p className="text-xs text-[#b3b3b3]">
+                          Free public-domain audio streamed by book and chapter
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1 bg-black/40 p-1 rounded-full border border-white/10">
+                          {(["KJV", "WEB"] as const).map((tr) => (
+                            <button
+                              key={tr}
+                              onClick={() => setBibleTranslation(tr)}
+                              className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
+                                bibleTranslation === tr
+                                  ? "bg-white text-black"
+                                  : "text-[#b3b3b3] hover:text-white"
+                              }`}
+                            >
+                              {tr === "KJV" ? "KJV" : "WEB (Modern)"}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5 bg-black/40 p-1 rounded-full border border-white/10">
+                          {(["Old", "New"] as const).map((t) => (
+                            <button
+                              key={t}
+                              onClick={() => {
+                                setBibleTestament(t);
+                                const first = BIBLE_BOOKS.find(
+                                  (b) => b.testament === t
+                                );
+                                if (first) setSelectedBibleBook(first);
+                              }}
+                              className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
+                                bibleTestament === t
+                                  ? "bg-[#1DB954] text-black"
+                                  : "text-[#b3b3b3] hover:text-white"
+                              }`}
+                            >
+                              {t} Testament
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {BIBLE_BOOKS.filter(
+                        (b) => b.testament === bibleTestament
+                      ).map((book) => {
+                        const active = selectedBibleBook.id === book.id;
+                        return (
+                          <button
+                            key={book.id}
+                            onClick={() => setSelectedBibleBook(book)}
+                            className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                              active
+                                ? "bg-white text-black"
+                                : "bg-[#242424] text-[#d4d4d8] hover:bg-[#2f2f2f]"
+                            }`}
+                          >
+                            {book.name} ({book.chapters})
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 border-t border-white/10">
+                      <div className="text-xs font-bold text-[#1DB954] mb-2">
+                        {selectedBibleBook.name} · {selectedBibleBook.chapters}{" "}
+                        {selectedBibleBook.chapters === 1
+                          ? "Chapter"
+                          : "Chapters"}
+                      </div>
+                      <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                        {getBibleChapterTracks(
+                          selectedBibleBook,
+                          bibleTranslation
+                        ).map(
+                          (chTrack, idx, allCh) => {
+                            const isActive =
+                              currentTrack?.videoId === chTrack.videoId;
+                            return (
+                              <button
+                                key={chTrack.videoId}
+                                onClick={() => playTrack(chTrack, allCh)}
+                                className={`py-1.5 px-2 rounded text-xs font-bold transition cursor-pointer ${
+                                  isActive
+                                    ? "bg-[#1DB954] text-black"
+                                    : "bg-[#242424] text-white hover:bg-[#323232]"
+                                }`}
+                              >
+                                Ch. {idx + 1}
+                              </button>
+                            );
+                          }
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                )}
 
                 {/* Categorized Horizontal Shelves */}
                 {selectedMood === "all" &&

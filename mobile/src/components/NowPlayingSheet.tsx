@@ -555,7 +555,7 @@ const styles = StyleSheet.create({
     flex: 1,
     width: "100%",
     maxWidth: Platform.OS === "web" ? 460 : undefined,
-    backgroundColor: "#09120E",
+    backgroundColor: "#0B0E14",
     paddingTop: 8,
     paddingHorizontal: 20,
     overflow: "hidden",
@@ -567,7 +567,7 @@ const styles = StyleSheet.create({
     right: -60,
     height: 300,
     borderRadius: 200,
-    backgroundColor: "rgba(16, 185, 129, 0.14)",
+    backgroundColor: "rgba(232, 185, 90, 0.12)",
   },
   handleRow: {
     alignItems: "center",

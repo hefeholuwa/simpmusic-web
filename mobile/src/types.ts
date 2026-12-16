@@ -6,6 +6,7 @@ export interface TrackItem {
   durationText?: string;
   durationSeconds?: number;
   thumbnail: string;
+  audioUrl?: string;
 }
 
 export interface LyricLine {

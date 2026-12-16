@@ -51,6 +51,12 @@ import {
   searchMobileSongs,
 } from "./src/api/innertubeMobile";
 import { fetchLyrics } from "./src/api/lyricsMobile";
+import {
+  BIBLE_BOOKS,
+  getBibleChapterTracks,
+  type BibleBook,
+  type BibleTranslation,
+} from "./src/data/bibleBooks";
 import NowPlayingSheet from "./src/components/NowPlayingSheet";
 
 const LIKED_KEY = "simpmusic_mobile_liked_v1";
@@ -121,6 +127,12 @@ export default function App() {
   const [categoryShelves, setCategoryShelves] = useState<
     Partial<Record<GospelMood, TrackItem[]>>
   >({});
+  const [bibleTranslation, setBibleTranslation] =
+    useState<BibleTranslation>("KJV");
+  const [bibleTestament, setBibleTestament] = useState<"Old" | "New">("Old");
+  const [selectedBibleBook, setSelectedBibleBook] = useState<BibleBook>(
+    BIBLE_BOOKS[18]
+  );
   const [homePage, setHomePage] = useState(1);
   const [homeHasMore, setHomeHasMore] = useState(true);
   const [loadingFeed, setLoadingFeed] = useState(true);
@@ -343,7 +355,8 @@ export default function App() {
         .finally(() => setLyricsLoading(false));
 
       try {
-        const streamUrl = await resolveMobileAudioUrl(track.videoId);
+        const streamUrl =
+          track.audioUrl || (await resolveMobileAudioUrl(track.videoId));
         if (!streamUrl) {
           setIsResolvingStream(false);
           setErrorMsg("Could not resolve audio stream for this track.");
@@ -354,11 +367,20 @@ export default function App() {
         player.play();
         if (Platform.OS !== "web") {
           try {
-            player.setActiveForLockScreen(true, {
-              title: track.title,
-              artist: track.artist,
-              artworkUrl: track.thumbnail || undefined,
-            });
+            player.setActiveForLockScreen(
+              true,
+              {
+                title: track.title,
+                artist: track.artist,
+                artworkUrl: track.thumbnail || undefined,
+              },
+              {
+                showSeekForward: true,
+                showSeekBackward: true,
+                seekForwardIntervalSeconds: 15,
+                seekBackwardIntervalSeconds: 15,
+              }
+            );
           } catch {}
         }
       } catch {
@@ -505,8 +527,8 @@ export default function App() {
     ? likedTracks.some((t) => t.videoId === currentTrack.videoId)
     : false;
 
-  const quickPicks = homeTracks.slice(0, 6);
-  const shelfTracks = homeTracks.slice(6);
+  const spotlightTrack = homeTracks[0] || null;
+  const chartTracks = homeTracks.slice(1);
 
   const safeDuration =
     durationSec > 0 ? durationSec : currentTrack?.durationSeconds || 0;
@@ -522,15 +544,17 @@ export default function App() {
         {/* HOME TAB */}
         {navTab === "home" && (
           <View style={styles.screen}>
-            <View style={styles.ambientGlowGreen} />
-
             <View style={styles.topHeader}>
               <View style={styles.brandRow}>
                 <View style={styles.brandDot}>
-                  <Disc3 size={16} color="#000000" />
+                  <Disc3 size={18} color="#07110C" />
                 </View>
-                <Text style={styles.greeting}>{getGreeting()}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.greeting}>{getGreeting()}</Text>
+                  <Text style={styles.subGreeting}>Your Gospel Sanctuary</Text>
+                </View>
                 <View style={styles.badgePill}>
+                  <View style={styles.badgeLiveDot} />
                   <Text style={styles.badgePillText}>ZIONSOUND</Text>
                 </View>
               </View>
@@ -570,54 +594,195 @@ export default function App() {
               </View>
             ) : (
               <FlatList
-                data={shelfTracks}
-                numColumns={2}
+                data={chartTracks}
                 showsVerticalScrollIndicator={false}
                 keyExtractor={(item) => item.videoId}
-                columnWrapperStyle={styles.gridRow}
                 contentContainerStyle={styles.feedContent}
                 onEndReached={handleLoadMore}
                 onEndReachedThreshold={0.4}
                 ListHeaderComponent={
                   <View>
-                    <View style={styles.quickGrid}>
-                      {quickPicks.map((t) => {
-                        const active = currentTrack?.videoId === t.videoId;
-                        return (
-                          <TouchableOpacity
-                            key={t.videoId}
-                            onPress={() => playTrack(t)}
-                            style={[
-                              styles.quickCard,
-                              active && styles.quickCardActive,
-                            ]}
-                          >
-                            <Image
-                              source={{ uri: t.thumbnail }}
-                              style={styles.quickThumb}
-                            />
-                            <Text
+                    {selectedMood === "bible" && (
+                      <View style={styles.bibleBrowserBox}>
+                        <Text style={styles.bibleBrowserTitle}>
+                          {bibleTranslation === "WEB"
+                            ? "World English Bible (66 Books)"
+                            : "KJV Audio Bible (66 Books)"}
+                        </Text>
+                        <Text style={styles.bibleBrowserSub}>
+                          Free public-domain audio by book and chapter
+                        </Text>
+                        <View style={styles.testamentRow}>
+                          {(["KJV", "WEB"] as const).map((tr) => (
+                            <TouchableOpacity
+                              key={tr}
+                              onPress={() => setBibleTranslation(tr)}
                               style={[
-                                styles.quickTitle,
-                                active && { color: "#F5C451" },
+                                styles.testamentBtn,
+                                bibleTranslation === tr &&
+                                  styles.bookChipActive,
                               ]}
-                              numberOfLines={2}
                             >
-                              {t.title}
-                            </Text>
-                            {active && (
-                              <View style={styles.activeDot} />
-                            )}
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                              <Text
+                                style={[
+                                  styles.testamentText,
+                                  bibleTranslation === tr &&
+                                    styles.bookChipTextActive,
+                                ]}
+                              >
+                                {tr === "KJV" ? "KJV" : "WEB (Modern)"}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                        <View style={styles.testamentRow}>
+                          {(["Old", "New"] as const).map((t) => (
+                            <TouchableOpacity
+                              key={t}
+                              onPress={() => {
+                                setBibleTestament(t);
+                                const first = BIBLE_BOOKS.find(
+                                  (b) => b.testament === t
+                                );
+                                if (first) setSelectedBibleBook(first);
+                              }}
+                              style={[
+                                styles.testamentBtn,
+                                bibleTestament === t &&
+                                  styles.testamentBtnActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.testamentText,
+                                  bibleTestament === t &&
+                                    styles.testamentTextActive,
+                                ]}
+                              >
+                                {t} Testament
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={{ gap: 6, paddingVertical: 8 }}
+                        >
+                          {BIBLE_BOOKS.filter(
+                            (b) => b.testament === bibleTestament
+                          ).map((book) => {
+                            const active = selectedBibleBook.id === book.id;
+                            return (
+                              <TouchableOpacity
+                                key={book.id}
+                                onPress={() => setSelectedBibleBook(book)}
+                                style={[
+                                  styles.bookChip,
+                                  active && styles.bookChipActive,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.bookChipText,
+                                    active && styles.bookChipTextActive,
+                                  ]}
+                                >
+                                  {book.name} ({book.chapters})
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </ScrollView>
+                        <Text style={styles.chapterHeading}>
+                          {selectedBibleBook.name} · {selectedBibleBook.chapters}{" "}
+                          {selectedBibleBook.chapters === 1
+                            ? "Chapter"
+                            : "Chapters"}
+                        </Text>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={{ gap: 6, paddingTop: 4 }}
+                        >
+                          {getBibleChapterTracks(
+                            selectedBibleBook,
+                            bibleTranslation
+                          ).map(
+                            (chTrack, idx, allCh) => {
+                              const isActive =
+                                currentTrack?.videoId === chTrack.videoId;
+                              return (
+                                <TouchableOpacity
+                                  key={chTrack.videoId}
+                                  onPress={() => playTrack(chTrack, allCh)}
+                                  style={[
+                                    styles.chapterPill,
+                                    isActive && styles.chapterPillActive,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.chapterPillText,
+                                      isActive && styles.chapterPillTextActive,
+                                    ]}
+                                  >
+                                    Ch. {idx + 1}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            }
+                          )}
+                        </ScrollView>
+                      </View>
+                    )}
+
+                    {selectedMood === "all" && spotlightTrack && (
+                      <TouchableOpacity
+                        activeOpacity={0.92}
+                        onPress={() => playTrack(spotlightTrack)}
+                        style={styles.heroCard}
+                      >
+                        <Image
+                          source={{ uri: spotlightTrack.thumbnail }}
+                          style={styles.heroArt}
+                        />
+                        <View style={styles.heroMeta}>
+                          <Text style={styles.heroEyebrow}>
+                            WORSHIP SPOTLIGHT
+                          </Text>
+                          <Text style={styles.heroTitle} numberOfLines={2}>
+                            {spotlightTrack.title}
+                          </Text>
+                          <Text style={styles.heroArtist} numberOfLines={1}>
+                            {spotlightTrack.artist}
+                          </Text>
+                          <View style={styles.heroActions}>
+                            <View style={styles.heroPlayPill}>
+                              {currentTrack?.videoId === spotlightTrack.videoId &&
+                              isPlaying ? (
+                                <Pause size={13} color="#0B0E14" fill="#0B0E14" />
+                              ) : (
+                                <Play size={13} color="#0B0E14" fill="#0B0E14" />
+                              )}
+                              <Text style={styles.heroPlayText}>
+                                {currentTrack?.videoId === spotlightTrack.videoId &&
+                                isPlaying
+                                  ? "Playing"
+                                  : "Play Spotlight"}
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    )}
+
                     {selectedMood === "all" &&
                       HOME_SHELVES.map((shelf) => {
                         const tracks = categoryShelves[shelf.id] || [];
                         if (tracks.length === 0) return null;
                         return (
-                          <View key={shelf.id} style={{ marginBottom: 20 }}>
+                          <View key={shelf.id} style={{ marginBottom: 24 }}>
                             <View style={styles.bibleHeaderRow}>
                               <View style={{ flex: 1, paddingRight: 12 }}>
                                 <Text
@@ -626,7 +791,7 @@ export default function App() {
                                   {shelf.title}
                                 </Text>
                                 <Text
-                                  style={{ color: "#8E8E93", fontSize: 11 }}
+                                  style={{ color: "#8B95A7", fontSize: 11 }}
                                   numberOfLines={1}
                                 >
                                   {shelf.subtitle}
@@ -650,7 +815,10 @@ export default function App() {
                                   <TouchableOpacity
                                     key={t.videoId}
                                     onPress={() => playTrack(t, tracks)}
-                                    style={styles.bibleCard}
+                                    style={[
+                                      styles.bibleCard,
+                                      active && { borderColor: "#E8B95A" },
+                                    ]}
                                   >
                                     <View>
                                       <Image
@@ -660,9 +828,9 @@ export default function App() {
                                       {active && (
                                         <View style={styles.playingBadge}>
                                           {isPlaying ? (
-                                            <Pause size={14} color="#000" fill="#000" />
+                                            <Pause size={13} color="#0B0E14" fill="#0B0E14" />
                                           ) : (
-                                            <Play size={14} color="#000" fill="#000" />
+                                            <Play size={13} color="#0B0E14" fill="#0B0E14" />
                                           )}
                                         </View>
                                       )}
@@ -670,7 +838,7 @@ export default function App() {
                                     <Text
                                       style={[
                                         styles.cardTitle,
-                                        active && { color: "#F5C451" },
+                                        active && { color: "#E8B95A" },
                                       ]}
                                       numberOfLines={2}
                                     >
@@ -688,14 +856,14 @@ export default function App() {
                       })}
                     <Text style={styles.sectionHeading}>
                       {selectedMood === "all"
-                        ? "Trending Today"
+                        ? "Top Gospel Charts"
                         : HOME_SHELVES.find((s) => s.id === selectedMood)?.title ||
                           MOOD_CHIPS.find((c) => c.id === selectedMood)?.label ||
-                          "Trending Today"}
+                          "Top Gospel Charts"}
                     </Text>
                   </View>
                 }
-                renderItem={({ item }) => {
+                renderItem={({ item, index }) => {
                   const active = currentTrack?.videoId === item.videoId;
                   const liked = likedTracks.some(
                     (t) => t.videoId === item.videoId
@@ -703,55 +871,53 @@ export default function App() {
                   return (
                     <TouchableOpacity
                       onPress={() => playTrack(item)}
-                      style={styles.albumCard}
+                      style={[
+                        styles.chartRow,
+                        active && styles.chartRowActive,
+                      ]}
                     >
-                      <View>
-                        <Image
-                          source={{ uri: item.thumbnail }}
-                          style={styles.albumArt}
-                        />
-                        {active && (
-                          <View style={styles.playingBadge}>
-                            {isPlaying ? (
-                              <Pause size={14} color="#000" fill="#000" />
-                            ) : (
-                              <Play size={14} color="#000" fill="#000" />
-                            )}
-                          </View>
-                        )}
-                      </View>
                       <Text
                         style={[
-                          styles.cardTitle,
-                          active && { color: "#F5C451" },
+                          styles.chartRank,
+                          active && { color: "#E8B95A" },
                         ]}
-                        numberOfLines={2}
                       >
-                        {item.title}
+                        {String(index + 1).padStart(2, "0")}
                       </Text>
-                      <View style={styles.cardMetaRow}>
-                        <Text style={styles.cardArtist} numberOfLines={1}>
+                      <Image
+                        source={{ uri: item.thumbnail }}
+                        style={styles.chartThumb}
+                      />
+                      <View style={styles.chartMeta}>
+                        <Text
+                          style={[
+                            styles.listTitle,
+                            active && { color: "#E8B95A" },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item.title}
+                        </Text>
+                        <Text style={styles.listArtist} numberOfLines={1}>
                           {item.artist}
                         </Text>
-                        <View style={styles.cardIcons}>
-                          <TouchableOpacity
-                            onPress={() => setPickerTrack(item)}
-                            hitSlop={8}
-                          >
-                            <ListPlus size={14} color="#8E8E93" />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            onPress={() => toggleLike(item)}
-                            hitSlop={8}
-                          >
-                            <Heart
-                              size={14}
-                              color={liked ? "#F5C451" : "#8E8E93"}
-                              fill={liked ? "#F5C451" : "transparent"}
-                            />
-                          </TouchableOpacity>
-                        </View>
                       </View>
+                      <TouchableOpacity
+                        onPress={() => setPickerTrack(item)}
+                        style={styles.rowBtn}
+                      >
+                        <ListPlus size={17} color="#8B95A7" />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => toggleLike(item)}
+                        style={styles.rowBtn}
+                      >
+                        <Heart
+                          size={17}
+                          color={liked ? "#E8B95A" : "#8B95A7"}
+                          fill={liked ? "#E8B95A" : "transparent"}
+                        />
+                      </TouchableOpacity>
                     </TouchableOpacity>
                   );
                 }}
@@ -821,12 +987,32 @@ export default function App() {
                 keyExtractor={(item) => item.videoId}
                 contentContainerStyle={{ padding: 16, paddingBottom: 150 }}
                 ListEmptyComponent={
-                  <View style={styles.emptyBox}>
-                    <Search size={32} color="#52525B" />
-                    <Text style={styles.emptyTitle}>Find your worship sound</Text>
-                    <Text style={styles.emptySub}>
-                      Search songs, choirs, soaking sessions, or artists.
-                    </Text>
+                  <View style={styles.browseWrap}>
+                    <View style={styles.emptyBox}>
+                      <Search size={30} color="#F5C451" />
+                      <Text style={styles.emptyTitle}>Find your worship sound</Text>
+                      <Text style={styles.emptySub}>
+                        Search songs, Audio Bible, sermons, or tap a category below.
+                      </Text>
+                    </View>
+                    <Text style={styles.browseHeading}>Browse Categories</Text>
+                    <View style={styles.browseGrid}>
+                      {HOME_SHELVES.map((cat) => (
+                        <TouchableOpacity
+                          key={cat.id}
+                          onPress={() => {
+                            setSelectedMood(cat.id);
+                            setNavTab("home");
+                          }}
+                          style={styles.browseCard}
+                        >
+                          <Text style={styles.browseCardTitle}>{cat.title}</Text>
+                          <Text style={styles.browseCardSub} numberOfLines={2}>
+                            {cat.subtitle}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
                   </View>
                 }
                 renderItem={({ item }) => {
@@ -920,16 +1106,16 @@ export default function App() {
                 </View>
               )}
 
-              {/* Featured Liked Songs Card */}
+              {/* Featured Saved Worship Card */}
               <View style={styles.likedBanner}>
                 <View style={styles.likedIconBox}>
-                  <Heart size={24} color="#FFFFFF" fill="#FFFFFF" />
+                  <Heart size={22} color="#E8B95A" fill="#E8B95A" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.likedBannerTitle}>Liked Songs</Text>
+                  <Text style={styles.likedBannerTitle}>Saved Worship</Text>
                   <Text style={styles.likedBannerSub}>
-                    Playlist · {likedTracks.length}{" "}
-                    {likedTracks.length === 1 ? "song" : "songs"}
+                    Collection · {likedTracks.length}{" "}
+                    {likedTracks.length === 1 ? "track" : "tracks"}
                   </Text>
                 </View>
                 {likedTracks.length > 0 && (
@@ -1218,12 +1404,12 @@ export default function App() {
           >
             <Home
               size={22}
-              color={navTab === "home" ? "#FFFFFF" : "#8E8E93"}
+              color={navTab === "home" ? "#F5C451" : "#8E8E93"}
             />
             <Text
               style={[
                 styles.tabBarLabel,
-                navTab === "home" && { color: "#FFFFFF" },
+                navTab === "home" && { color: "#F5C451" },
               ]}
             >
               Home
@@ -1235,12 +1421,12 @@ export default function App() {
           >
             <Search
               size={22}
-              color={navTab === "search" ? "#FFFFFF" : "#8E8E93"}
+              color={navTab === "search" ? "#F5C451" : "#8E8E93"}
             />
             <Text
               style={[
                 styles.tabBarLabel,
-                navTab === "search" && { color: "#FFFFFF" },
+                navTab === "search" && { color: "#F5C451" },
               ]}
             >
               Search
@@ -1254,7 +1440,7 @@ export default function App() {
               size={22}
               color={
                 navTab === "library" || navTab === "playlist"
-                  ? "#FFFFFF"
+                  ? "#F5C451"
                   : "#8E8E93"
               }
             />
@@ -1262,7 +1448,7 @@ export default function App() {
               style={[
                 styles.tabBarLabel,
                 (navTab === "library" || navTab === "playlist") && {
-                  color: "#FFFFFF",
+                  color: "#F5C451",
                 },
               ]}
             >
@@ -1334,19 +1520,19 @@ const styles = StyleSheet.create({
     flex: 1,
     width: "100%",
     maxWidth: Platform.OS === "web" ? 460 : undefined,
-    backgroundColor: "#101012",
+    backgroundColor: "#0B0E14",
     borderLeftWidth: Platform.OS === "web" ? 1 : 0,
     borderRightWidth: Platform.OS === "web" ? 1 : 0,
     borderColor: "rgba(255,255,255,0.08)",
   },
-  screen: { flex: 1, backgroundColor: "#101012", overflow: "hidden" },
+  screen: { flex: 1, backgroundColor: "#0B0E14", overflow: "hidden" },
   ambientGlowGreen: {
     position: "absolute",
     top: -60,
     left: -40,
     right: -40,
     height: 220,
-    backgroundColor: "rgba(29,185,84,0.12)",
+    backgroundColor: "rgba(99,102,241,0.12)",
     borderRadius: 160,
   },
   ambientGlowPurple: {
@@ -1355,45 +1541,113 @@ const styles = StyleSheet.create({
     left: -40,
     right: -40,
     height: 220,
-    backgroundColor: "rgba(92,56,184,0.18)",
+    backgroundColor: "rgba(232,185,90,0.1)",
     borderRadius: 160,
   },
-  topHeader: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 14 },
+  topHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 10,
+    backgroundColor: "#0F141E",
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(255,255,255,0.06)",
+  },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
   brandDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: "#F5C451",
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: "#E8B95A",
     alignItems: "center",
     justifyContent: "center",
   },
-  greeting: { color: "#FFFFFF", fontSize: 22, fontWeight: "800", letterSpacing: -0.4 },
+  greeting: { color: "#F8FAFC", fontSize: 21, fontWeight: "800", letterSpacing: -0.4 },
+  subGreeting: { color: "#8B95A7", fontSize: 11, fontWeight: "600", marginTop: 1 },
   badgePill: {
-    marginLeft: "auto",
-    backgroundColor: "rgba(255,255,255,0.08)",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(232,185,90,0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(232,185,90,0.28)",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  badgeLiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#E8B95A",
   },
   badgePillText: {
-    color: "#A1A1AA",
+    color: "#E8B95A",
     fontSize: 10,
-    fontWeight: "700",
+    fontWeight: "800",
+    letterSpacing: 1.1,
+  },
+  chipsRow: { gap: 8, paddingVertical: 2 },
+  chip: {
+    backgroundColor: "rgba(255,255,255,0.05)",
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+  },
+  chipActive: { backgroundColor: "#E8B95A", borderColor: "#E8B95A" },
+  chipText: { color: "#CBD5E1", fontSize: 12, fontWeight: "700" },
+  chipTextActive: { color: "#0B0E14" },
+  heroCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    backgroundColor: "#141A26",
+    borderRadius: 18,
+    padding: 14,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: "rgba(232,185,90,0.24)",
+  },
+  heroArt: {
+    width: 98,
+    height: 98,
+    borderRadius: 12,
+    backgroundColor: "#1E2636",
+  },
+  heroMeta: { flex: 1, gap: 4 },
+  heroEyebrow: {
+    color: "#E8B95A",
+    fontSize: 10,
+    fontWeight: "800",
     letterSpacing: 1.2,
   },
-  chipsRow: { gap: 8, paddingVertical: 4 },
-  chip: {
-    backgroundColor: "rgba(255,255,255,0.08)",
+  heroTitle: {
+    color: "#F8FAFC",
+    fontSize: 16,
+    fontWeight: "800",
+    lineHeight: 20,
+  },
+  heroArtist: {
+    color: "#94A3B8",
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  heroActions: { flexDirection: "row", marginTop: 6 },
+  heroPlayPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#E8B95A",
     paddingHorizontal: 14,
     paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.06)",
+    borderRadius: 10,
   },
-  chipActive: { backgroundColor: "#FFFFFF", borderColor: "#FFFFFF" },
-  chipText: { color: "#E4E4E7", fontSize: 12, fontWeight: "700" },
-  chipTextActive: { color: "#000000" },
+  heroPlayText: {
+    color: "#0B0E14",
+    fontSize: 12,
+    fontWeight: "800",
+  },
   errorBanner: {
     color: "#FCA5A5",
     backgroundColor: "rgba(239,68,68,0.15)",
@@ -1415,19 +1669,19 @@ const styles = StyleSheet.create({
     width: "48.5%",
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#1D1E22",
-    borderRadius: 8,
+    backgroundColor: "#141C18",
+    borderRadius: 12,
     overflow: "hidden",
     gap: 8,
     paddingRight: 8,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.05)",
+    borderColor: "rgba(255,255,255,0.06)",
   },
   quickCardActive: {
-    borderColor: "rgba(29,185,84,0.45)",
-    backgroundColor: "#222624",
+    borderColor: "rgba(245,196,81,0.5)",
+    backgroundColor: "#1A2820",
   },
-  quickThumb: { width: 54, height: 54, backgroundColor: "#282828" },
+  quickThumb: { width: 52, height: 52, backgroundColor: "#1E2D25" },
   quickTitle: { flex: 1, color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
   activeDot: {
     width: 6,
@@ -1454,34 +1708,141 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   bibleCard: {
-    width: 148,
-    backgroundColor: "#18181B",
-    borderRadius: 10,
-    padding: 10,
+    width: 146,
+    backgroundColor: "transparent",
+    padding: 0,
+  },
+  bibleBrowserBox: {
+    backgroundColor: "#131823",
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 20,
     borderWidth: 1,
-    borderColor: "rgba(245,196,81,0.16)",
+    borderColor: "rgba(232,185,90,0.22)",
+  },
+  bibleBrowserTitle: {
+    color: "#F8FAFC",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  bibleBrowserSub: {
+    color: "#8B95A7",
+    fontSize: 11,
+    marginTop: 2,
+    marginBottom: 10,
+  },
+  testamentRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 4,
+  },
+  testamentBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  testamentBtnActive: {
+    backgroundColor: "#E8B95A",
+  },
+  testamentText: {
+    color: "#CBD5E1",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  testamentTextActive: {
+    color: "#0B0E14",
+  },
+  bookChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  bookChipActive: {
+    backgroundColor: "#F8FAFC",
+  },
+  bookChipText: {
+    color: "#CBD5E1",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  bookChipTextActive: {
+    color: "#0B0E14",
+  },
+  chapterHeading: {
+    color: "#E8B95A",
+    fontSize: 12,
+    fontWeight: "800",
+    marginTop: 6,
+    marginBottom: 4,
+  },
+  chapterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: "#1E2636",
+  },
+  chapterPillActive: {
+    backgroundColor: "#E8B95A",
+  },
+  chapterPillText: {
+    color: "#F8FAFC",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  chapterPillTextActive: {
+    color: "#0B0E14",
   },
   bibleArt: {
     width: "100%",
     aspectRatio: 1,
-    borderRadius: 8,
-    backgroundColor: "#282828",
+    borderRadius: 12,
+    backgroundColor: "#1E2636",
     marginBottom: 8,
   },
+  chartRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    marginBottom: 2,
+    backgroundColor: "transparent",
+  },
+  chartRowActive: {
+    backgroundColor: "rgba(232,185,90,0.1)",
+  },
+  chartRank: {
+    width: 24,
+    color: "#64748B",
+    fontSize: 12,
+    fontWeight: "800",
+    textAlign: "center",
+    fontVariant: ["tabular-nums"],
+  },
+  chartThumb: {
+    width: 46,
+    height: 46,
+    borderRadius: 8,
+    backgroundColor: "#1E2636",
+  },
+  chartMeta: { flex: 1 },
   gridRow: { justifyContent: "space-between", marginBottom: 12 },
   albumCard: {
     width: "48.5%",
-    backgroundColor: "#18181B",
-    borderRadius: 10,
+    backgroundColor: "#121A16",
+    borderRadius: 14,
     padding: 10,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.04)",
+    borderColor: "rgba(255,255,255,0.06)",
   },
   albumArt: {
     width: "100%",
     aspectRatio: 1,
-    borderRadius: 8,
-    backgroundColor: "#282828",
+    borderRadius: 10,
+    backgroundColor: "#1E2D25",
     marginBottom: 8,
   },
   playingBadge: {
@@ -1521,23 +1882,60 @@ const styles = StyleSheet.create({
   searchInputBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#222226",
-    borderRadius: 999,
+    backgroundColor: "#141A26",
+    borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
     gap: 8,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
+    borderColor: "rgba(232,185,90,0.22)",
   },
-  searchInput: { flex: 1, color: "#FFFFFF", fontSize: 14 },
+  searchInput: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 14,
+    ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
+  },
+  browseWrap: { paddingBottom: 24 },
   emptyBox: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 60,
+    paddingVertical: 28,
     gap: 8,
   },
-  emptyTitle: { color: "#FFFFFF", fontSize: 15, fontWeight: "700", marginTop: 6 },
-  emptySub: { color: "#8E8E93", fontSize: 12, textAlign: "center" },
+  emptyTitle: { color: "#FFFFFF", fontSize: 16, fontWeight: "800", marginTop: 4 },
+  emptySub: { color: "#8BA396", fontSize: 12, textAlign: "center" },
+  browseHeading: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "800",
+    marginBottom: 12,
+  },
+  browseGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  browseCard: {
+    width: "48.2%",
+    backgroundColor: "#131823",
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "rgba(232,185,90,0.18)",
+    gap: 4,
+  },
+  browseCardTitle: {
+    color: "#F5C451",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  browseCardSub: {
+    color: "#9AA8A0",
+    fontSize: 11,
+    lineHeight: 15,
+  },
   listRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1571,18 +1969,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: "#1C1B29",
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 14,
+    backgroundColor: "#141A26",
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 16,
     borderWidth: 1,
-    borderColor: "rgba(124,93,249,0.3)",
+    borderColor: "rgba(232,185,90,0.28)",
   },
   likedIconBox: {
     width: 52,
     height: 52,
-    borderRadius: 8,
-    backgroundColor: "#5B38B8",
+    borderRadius: 12,
+    backgroundColor: "#1E2636",
+    borderWidth: 1,
+    borderColor: "rgba(232,185,90,0.35)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1649,40 +2049,41 @@ const styles = StyleSheet.create({
   },
   miniPlayer: {
     position: "absolute",
-    left: 8,
-    right: 8,
-    bottom: 62,
-    backgroundColor: "#202126",
-    borderRadius: 10,
+    left: 0,
+    right: 0,
+    bottom: 58,
+    backgroundColor: "#151B28",
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
     overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.1)",
+    borderTopWidth: 1,
+    borderColor: "rgba(232,185,90,0.28)",
   },
   miniRow: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 8,
+    padding: 10,
     gap: 10,
   },
-  miniThumb: { width: 42, height: 42, borderRadius: 6, backgroundColor: "#282828" },
+  miniThumb: { width: 44, height: 44, borderRadius: 10, backgroundColor: "#1E2636" },
   miniMeta: { flex: 1 },
-  miniTitle: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
-  miniArtist: { color: "#A1A1AA", fontSize: 11 },
+  miniTitle: { color: "#F8FAFC", fontSize: 13, fontWeight: "700" },
+  miniArtist: { color: "#94A3B8", fontSize: 11 },
   miniBtn: { padding: 6 },
   miniProgressTrack: {
-    height: 2,
+    height: 2.5,
     width: "100%",
-    backgroundColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "rgba(255,255,255,0.1)",
   },
   miniProgressFill: {
     height: "100%",
-    backgroundColor: "#F5C451",
+    backgroundColor: "#E8B95A",
   },
   tabBar: {
-    height: 56,
-    backgroundColor: "#09090B",
+    height: 58,
+    backgroundColor: "#080A0F",
     borderTopWidth: 1,
-    borderTopColor: "rgba(255,255,255,0.08)",
+    borderTopColor: "rgba(255,255,255,0.07)",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-around",
