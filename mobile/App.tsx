@@ -5,6 +5,7 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -1578,17 +1579,38 @@ export default function App() {
                   ) : (
                     <WebView
                       source={{
-                        uri: `https://www.youtube.com/embed/${encodeURIComponent(
+                        baseUrl: "https://www.youtube.com",
+                        html: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0"><style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}iframe{width:100%;height:100%;border:0}</style></head><body><iframe src="https://www.youtube.com/embed/${encodeURIComponent(
                           activeVideo.videoId
-                        )}?autoplay=1&rel=0`,
+                        )}?autoplay=1&playsinline=1&rel=0&origin=https://www.youtube.com" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>`,
                       }}
+                      originWhitelist={["*"]}
                       style={{ flex: 1, backgroundColor: "#000000" }}
                       allowsFullscreenVideo
+                      allowsInlineMediaPlayback
                       mediaPlaybackRequiresUserAction={false}
                       javaScriptEnabled
                       domStorageEnabled
+                      mixedContentMode="always"
                     />
                   )}
+                </View>
+
+                <View style={styles.videoFooterRow}>
+                  <TouchableOpacity
+                    onPress={() =>
+                      Linking.openURL(
+                        `https://www.youtube.com/watch?v=${encodeURIComponent(
+                          activeVideo.videoId
+                        )}`
+                      ).catch(() => {})
+                    }
+                    style={styles.videoFallbackBtn}
+                  >
+                    <Text style={styles.videoFallbackText}>
+                      Open in YouTube App
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
             )}
@@ -2288,5 +2310,23 @@ const styles = StyleSheet.create({
     aspectRatio: 16 / 9,
     backgroundColor: "#000000",
     marginTop: 24,
+  },
+  videoFooterRow: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    alignItems: "center",
+  },
+  videoFallbackBtn: {
+    backgroundColor: "rgba(255,255,255,0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  videoFallbackText: {
+    color: "#CBD5E1",
+    fontSize: 12,
+    fontWeight: "700",
   },
 });
