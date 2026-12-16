@@ -65,6 +65,7 @@ const MOOD_CHIPS: { id: GospelMood; label: string }[] = [
   { id: "bible", label: "Audio Bible" },
   { id: "sermons", label: "Sermons" },
   { id: "prayers", label: "Declarations & Prayers" },
+  { id: "videos", label: "Videos" },
 ];
 
 const HOME_SHELVES: {
@@ -101,6 +102,11 @@ const HOME_SHELVES: {
     id: "hymns",
     title: "Classic Hymns",
     subtitle: "Timeless hymns and choir classics",
+  },
+  {
+    id: "videos",
+    title: "Gospel Videos",
+    subtitle: "Live worship concerts, music videos, and video sermons",
   },
 ];
 
@@ -179,6 +185,7 @@ export default function SimpMusicWebPage() {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<"off" | "all" | "one">("off");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [activeVideo, setActiveVideo] = useState<TrackItem | null>(null);
   const [nowPlayingTab, setNowPlayingTab] = useState<
     "player" | "lyrics" | "queue"
   >("player");
@@ -190,6 +197,14 @@ export default function SimpMusicWebPage() {
     },
     []
   );
+
+  const openVideo = useCallback((track: TrackItem) => {
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+      setIsPlaying(false);
+    }
+    setActiveVideo(track);
+  }, []);
 
   // Sleep timer
   const [sleepSecondsLeft, setSleepSecondsLeft] = useState<number | null>(null);
@@ -1318,13 +1333,18 @@ export default function SimpMusicWebPage() {
                             return (
                               <div
                                 key={track.videoId}
-                                onClick={() => playTrack(track, tracks)}
+                                onClick={() =>
+                                  shelf.id === "videos"
+                                    ? openVideo(track)
+                                    : playTrack(track, tracks)
+                                }
                                 role="button"
                                 tabIndex={0}
                                 onKeyDown={(e) => {
                                   if (e.key === "Enter" || e.key === " ") {
                                     e.preventDefault();
-                                    playTrack(track, tracks);
+                                    if (shelf.id === "videos") openVideo(track);
+                                    else playTrack(track, tracks);
                                   }
                                 }}
                                 className="group shrink-0 w-40 sm:w-44 rounded-lg bg-[#181818] hover:bg-[#282828] p-3 transition-colors duration-200 cursor-pointer flex flex-col"
@@ -2085,6 +2105,60 @@ export default function SimpMusicWebPage() {
           Library
         </button>
       </nav>
+
+      {/* In-App Gospel Video Player Modal */}
+      {activeVideo && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setActiveVideo(null)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-2xl bg-[#141416] border border-white/15 overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+              <div className="min-w-0 pr-3">
+                <h4 className="text-sm font-bold text-white truncate">
+                  {activeVideo.title}
+                </h4>
+                <p className="text-xs text-[#b3b3b3] truncate">
+                  {activeVideo.artist}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => {
+                    const t = activeVideo;
+                    setActiveVideo(null);
+                    playTrack(t);
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-[#1DB954] text-black text-xs font-bold cursor-pointer"
+                >
+                  Listen as Audio
+                </button>
+                <button
+                  onClick={() => setActiveVideo(null)}
+                  className="p-1.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                  aria-label="Close video"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="aspect-video w-full bg-black">
+              <iframe
+                src={`https://www.youtube.com/embed/${encodeURIComponent(
+                  activeVideo.videoId
+                )}?autoplay=1&rel=0`}
+                title={activeVideo.title}
+                className="w-full h-full border-0"
+                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                allowFullScreen
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Fullscreen Now Playing Modal */}
       {currentTrack && (

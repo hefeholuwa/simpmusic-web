@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { WebView } from "react-native-webview";
 import {
   setAudioModeAsync,
   useAudioPlayer,
@@ -72,6 +73,7 @@ const MOOD_CHIPS: { id: GospelMood; label: string }[] = [
   { id: "bible", label: "Audio Bible" },
   { id: "sermons", label: "Sermons" },
   { id: "prayers", label: "Declarations & Prayers" },
+  { id: "videos", label: "Videos" },
 ];
 
 const HOME_SHELVES: {
@@ -108,6 +110,11 @@ const HOME_SHELVES: {
     id: "hymns",
     title: "Classic Hymns",
     subtitle: "Timeless hymns and choir classics",
+  },
+  {
+    id: "videos",
+    title: "Gospel Videos",
+    subtitle: "Live worship concerts, music videos, and video sermons",
   },
 ];
 
@@ -160,7 +167,10 @@ export default function App() {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<"off" | "all" | "one">("off");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [activeVideo, setActiveVideo] = useState<TrackItem | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const playRequestIdRef = useRef(0);
+  const shouldAutoPlayRef = useRef(false);
 
   const isPlaying = playerStatus.playing;
   const isBuffering = isResolvingStream || playerStatus.isBuffering;
@@ -250,6 +260,10 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS === "web") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (activeVideo) {
+        setActiveVideo(null);
+        return true;
+      }
       if (nowPlayingOpen) {
         setNowPlayingOpen(false);
         return true;
@@ -278,6 +292,7 @@ export default function App() {
     });
     return () => sub.remove();
   }, [
+    activeVideo,
     nowPlayingOpen,
     pickerTrack,
     creatingPlaylist,
@@ -318,6 +333,8 @@ export default function App() {
 
   const playTrack = useCallback(
     async (track: TrackItem, customQueue?: TrackItem[]) => {
+      const reqId = ++playRequestIdRef.current;
+      shouldAutoPlayRef.current = true;
       setCurrentTrack(track);
       setIsResolvingStream(true);
       setErrorMsg(null);
@@ -357,9 +374,11 @@ export default function App() {
       try {
         const streamUrl =
           track.audioUrl || (await resolveMobileAudioUrl(track.videoId));
+        if (reqId !== playRequestIdRef.current) return;
         if (!streamUrl) {
+          shouldAutoPlayRef.current = false;
           setIsResolvingStream(false);
-          setErrorMsg("Could not resolve audio stream for this track.");
+          setErrorMsg("Could not play this track. Try another one.");
           return;
         }
 
@@ -384,9 +403,14 @@ export default function App() {
           } catch {}
         }
       } catch {
-        setErrorMsg("Playback error. Please try another track.");
+        if (reqId === playRequestIdRef.current) {
+          shouldAutoPlayRef.current = false;
+          setErrorMsg("Playback error. Please try another track.");
+        }
       } finally {
-        setIsResolvingStream(false);
+        if (reqId === playRequestIdRef.current) {
+          setIsResolvingStream(false);
+        }
       }
     },
     [homeTracks, player]
@@ -415,6 +439,17 @@ export default function App() {
   }, [currentTrack, queue, repeatMode, shuffle, playTrack, player]);
 
   useEffect(() => {
+    if (shouldAutoPlayRef.current && playerStatus.isLoaded && !playerStatus.playing) {
+      shouldAutoPlayRef.current = false;
+      try {
+        player.play();
+      } catch {}
+    } else if (playerStatus.playing) {
+      shouldAutoPlayRef.current = false;
+    }
+  }, [playerStatus.isLoaded, playerStatus.playing, player]);
+
+  useEffect(() => {
     if (!playerStatus.didJustFinish) return;
     if (sleepEndOfTrack) {
       setSleepEndOfTrack(false);
@@ -436,11 +471,24 @@ export default function App() {
 
   const togglePlay = useCallback(() => {
     if (isPlaying) {
+      shouldAutoPlayRef.current = false;
       player.pause();
     } else {
+      shouldAutoPlayRef.current = true;
       player.play();
     }
   }, [isPlaying, player]);
+
+  const openVideo = useCallback(
+    (track: TrackItem) => {
+      shouldAutoPlayRef.current = false;
+      try {
+        player.pause();
+      } catch {}
+      setActiveVideo(track);
+    },
+    [player]
+  );
 
   const handleSeek = useCallback(
     async (sec: number) => {
@@ -541,6 +589,14 @@ export default function App() {
         <StatusBar barStyle="light-content" />
 
       <View style={styles.mobileShell}>
+        {errorMsg && (
+          <TouchableOpacity
+            onPress={() => setErrorMsg(null)}
+            style={styles.globalErrorBanner}
+          >
+            <Text style={styles.globalErrorText}>{errorMsg}</Text>
+          </TouchableOpacity>
+        )}
         {/* HOME TAB */}
         {navTab === "home" && (
           <View style={styles.screen}>
@@ -814,7 +870,11 @@ export default function App() {
                                 return (
                                   <TouchableOpacity
                                     key={t.videoId}
-                                    onPress={() => playTrack(t, tracks)}
+                                    onPress={() =>
+                                      shelf.id === "videos"
+                                        ? openVideo(t)
+                                        : playTrack(t, tracks)
+                                    }
                                     style={[
                                       styles.bibleCard,
                                       active && { borderColor: "#E8B95A" },
@@ -870,7 +930,11 @@ export default function App() {
                   );
                   return (
                     <TouchableOpacity
-                      onPress={() => playTrack(item)}
+                      onPress={() =>
+                        selectedMood === "videos"
+                          ? openVideo(item)
+                          : playTrack(item)
+                      }
                       style={[
                         styles.chartRow,
                         active && styles.chartRowActive,
@@ -1022,7 +1086,11 @@ export default function App() {
                   );
                   return (
                     <TouchableOpacity
-                      onPress={() => playTrack(item)}
+                      onPress={() =>
+                        selectedMood === "videos"
+                          ? openVideo(item)
+                          : playTrack(item)
+                      }
                       style={[
                         styles.listRow,
                         active && styles.listRowActive,
@@ -1458,6 +1526,76 @@ export default function App() {
         </View>
       </View>
 
+      {/* IN-APP VIDEO PLAYER MODAL */}
+      <Modal
+        visible={Boolean(activeVideo)}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setActiveVideo(null)}
+      >
+        <SafeAreaProvider>
+          <SafeAreaView style={styles.videoModalWrap} edges={["top", "bottom"]}>
+            {activeVideo && (
+              <View style={styles.videoModalShell}>
+                <View style={styles.videoHeader}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.videoTitle} numberOfLines={1}>
+                      {activeVideo.title}
+                    </Text>
+                    <Text style={styles.videoArtist} numberOfLines={1}>
+                      {activeVideo.artist}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => {
+                      const t = activeVideo;
+                      setActiveVideo(null);
+                      playTrack(t);
+                    }}
+                    style={styles.videoAudioBtn}
+                  >
+                    <Text style={styles.videoAudioBtnText}>Audio Mode</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setActiveVideo(null)}
+                    style={styles.iconCircle}
+                  >
+                    <X size={20} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.videoPlayerBox}>
+                  {Platform.OS === "web" ? (
+                    <iframe
+                      src={`https://www.youtube.com/embed/${encodeURIComponent(
+                        activeVideo.videoId
+                      )}?autoplay=1&rel=0`}
+                      title={activeVideo.title}
+                      style={{ width: "100%", height: "100%", border: 0 }}
+                      allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                      allowFullScreen
+                    />
+                  ) : (
+                    <WebView
+                      source={{
+                        uri: `https://www.youtube.com/embed/${encodeURIComponent(
+                          activeVideo.videoId
+                        )}?autoplay=1&rel=0`,
+                      }}
+                      style={{ flex: 1, backgroundColor: "#000000" }}
+                      allowsFullscreenVideo
+                      mediaPlaybackRequiresUserAction={false}
+                      javaScriptEnabled
+                      domStorageEnabled
+                    />
+                  )}
+                </View>
+              </View>
+            )}
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
+
       {/* FULLSCREEN NOW PLAYING SHEET */}
       {currentTrack && (
         <NowPlayingSheet
@@ -1655,6 +1793,20 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     borderRadius: 8,
     fontSize: 12,
+  },
+  globalErrorBanner: {
+    backgroundColor: "rgba(220,38,38,0.92)",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginHorizontal: 12,
+    marginTop: 8,
+    borderRadius: 10,
+  },
+  globalErrorText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
   },
   centerLoader: { flex: 1, alignItems: "center", justifyContent: "center" },
   feedContent: { padding: 16, paddingBottom: 150 },
@@ -2090,4 +2242,51 @@ const styles = StyleSheet.create({
   },
   tabBarItem: { alignItems: "center", gap: 3 },
   tabBarLabel: { color: "#8E8E93", fontSize: 10, fontWeight: "600" },
+  videoModalWrap: {
+    flex: 1,
+    backgroundColor: "#0B0E14",
+    alignItems: "center",
+  },
+  videoModalShell: {
+    flex: 1,
+    width: "100%",
+    maxWidth: Platform.OS === "web" ? 460 : undefined,
+    backgroundColor: "#0B0E14",
+  },
+  videoHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(255,255,255,0.08)",
+  },
+  videoTitle: {
+    color: "#F8FAFC",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  videoArtist: {
+    color: "#8B95A7",
+    fontSize: 12,
+    marginTop: 2,
+  },
+  videoAudioBtn: {
+    backgroundColor: "#E8B95A",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  videoAudioBtnText: {
+    color: "#0B0E14",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  videoPlayerBox: {
+    width: "100%",
+    aspectRatio: 16 / 9,
+    backgroundColor: "#000000",
+    marginTop: 24,
+  },
 });

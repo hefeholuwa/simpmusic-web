@@ -28,7 +28,8 @@ export type GospelMood =
   | "hymns"
   | "bible"
   | "sermons"
-  | "prayers";
+  | "prayers"
+  | "videos";
 
 export interface CustomPlaylist {
   id: string;

@@ -294,6 +294,17 @@ const MOOD_QUERIES: Record<GospelMood, string[][]> = {
       "christian daily devotion prayer",
     ],
   ],
+  videos: [
+    [
+      "live gospel worship concert official video",
+      "Nathaniel Bassey Dunsin Oyekan live video",
+      "Maverick City Elevation Worship live video",
+    ],
+    [
+      "Mercy Chinwo Moses Bliss official gospel video",
+      "Sinach Ada Ehi official music video",
+    ],
+  ],
 };
 
 const ENDLESS_THEMES = [
@@ -488,7 +499,7 @@ export async function fetchMobileHomeFeed(
   }
 
   const buckets = await Promise.all(
-    queries.map((q) => rawYtMusicSearch(q, mood === "bible"))
+    queries.map((q) => rawYtMusicSearch(q, mood === "bible" || mood === "videos"))
   );
   const tracks: TrackItem[] = [];
   const seen = new Set<string>();
@@ -534,6 +545,16 @@ export async function resolveMobileAudioUrl(
       client: IOS_CONTEXT.client,
       ua: IOS_USER_AGENT,
     },
+    {
+      client: {
+        clientName: "ANDROID",
+        clientVersion: "19.09.37",
+        androidSdkVersion: 30,
+        hl: "en",
+        gl: "US",
+      },
+      ua: "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
+    },
   ];
 
   for (const attempt of attempts) {
@@ -561,8 +582,8 @@ export async function resolveMobileAudioUrl(
       if (!res.ok) continue;
       const data = await res.json();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const formats: any[] = data?.streamingData?.adaptiveFormats || [];
-      const audioFormats = formats.filter(
+      const adaptive: any[] = data?.streamingData?.adaptiveFormats || [];
+      const audioFormats = adaptive.filter(
         (f) =>
           typeof f?.mimeType === "string" &&
           f.mimeType.startsWith("audio/") &&
@@ -572,6 +593,14 @@ export async function resolveMobileAudioUrl(
         audioFormats.find((f) => f.mimeType.includes("audio/mp4")) ||
         audioFormats[0];
       if (m4a?.url) return m4a.url;
+
+      // Fallback to progressive formats if adaptiveFormats had no direct URL
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const progressive: any[] = data?.streamingData?.formats || [];
+      const progPlayable = progressive.find(
+        (f) => typeof f?.url === "string" && f.url
+      );
+      if (progPlayable?.url) return progPlayable.url;
     } catch {
       // Try next client
     }

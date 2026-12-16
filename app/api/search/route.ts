@@ -254,6 +254,17 @@ const MOOD_QUERIES: Record<string, string[][]> = {
       "christian daily devotion prayer",
     ],
   ],
+  videos: [
+    [
+      "live gospel worship concert official video",
+      "Nathaniel Bassey Dunsin Oyekan live video",
+      "Maverick City Elevation Worship live video",
+    ],
+    [
+      "Mercy Chinwo Moses Bliss official gospel video",
+      "Sinach Ada Ehi official music video",
+    ],
+  ],
 };
 
 const ENDLESS_THEMES = [
@@ -313,7 +324,9 @@ export async function GET(request: NextRequest) {
 
       const results = await Promise.all(
         queries.map((mq) =>
-          yt.music.search(mq, { type: mood === "bible" ? "video" : "song" })
+          yt.music.search(mq, {
+            type: mood === "bible" || mood === "videos" ? "video" : "song",
+          })
         )
       );
 
