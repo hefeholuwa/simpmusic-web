@@ -18,6 +18,8 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as DocumentPicker from "expo-document-picker";
+import { Directory, File, Paths } from "expo-file-system";
 import { WebView } from "react-native-webview";
 import {
   setAudioModeAsync,
@@ -26,12 +28,15 @@ import {
 } from "expo-audio";
 import {
   Disc3,
+  Download,
+  FolderOpen,
   Heart,
   Home,
   Library,
   ListMusic,
   ListPlus,
   Moon,
+  Music2,
   Pause,
   Play,
   Plus,
@@ -65,6 +70,8 @@ import NowPlayingSheet from "./src/components/NowPlayingSheet";
 const LIKED_KEY = "simpmusic_mobile_liked_v1";
 const RECENT_KEY = "simpmusic_mobile_recent_v1";
 const PLAYLISTS_KEY = "simpmusic_mobile_playlists_v1";
+const DOWNLOADS_KEY = "zionsound_mobile_downloads_v1";
+const LOCAL_KEY = "zionsound_mobile_local_v1";
 
 const MOOD_CHIPS: { id: GospelMood; label: string }[] = [
   { id: "all", label: "All" },
@@ -154,6 +161,11 @@ export default function App() {
 
   const [likedTracks, setLikedTracks] = useState<TrackItem[]>([]);
   const [recentTracks, setRecentTracks] = useState<TrackItem[]>([]);
+  const [downloadedTracks, setDownloadedTracks] = useState<TrackItem[]>([]);
+  const [localTracks, setLocalTracks] = useState<TrackItem[]>([]);
+  const [downloadingIds, setDownloadingIds] = useState<Record<string, boolean>>(
+    {}
+  );
   const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
@@ -206,13 +218,15 @@ export default function App() {
       interruptionMode: "doNotMix",
     }).catch(() => {});
 
-    AsyncStorage.multiGet([LIKED_KEY, RECENT_KEY, PLAYLISTS_KEY])
+    AsyncStorage.multiGet([LIKED_KEY, RECENT_KEY, PLAYLISTS_KEY, DOWNLOADS_KEY, LOCAL_KEY])
       .then((entries) => {
         for (const [k, v] of entries) {
           if (!v) continue;
           if (k === LIKED_KEY) setLikedTracks(JSON.parse(v));
           if (k === RECENT_KEY) setRecentTracks(JSON.parse(v));
           if (k === PLAYLISTS_KEY) setPlaylists(JSON.parse(v));
+          if (k === DOWNLOADS_KEY) setDownloadedTracks(JSON.parse(v));
+          if (k === LOCAL_KEY) setLocalTracks(JSON.parse(v));
         }
       })
       .catch(() => {});
@@ -363,17 +377,25 @@ export default function App() {
         return next;
       });
 
-      setLyricsLoading(true);
       setLyricsSynced([]);
       setLyricsPlain(null);
       setLyricsInstrumental(false);
-      fetchLyrics(track.title, track.artist, track.durationSeconds)
-        .then((res) => {
-          setLyricsSynced(res.synced);
-          setLyricsPlain(res.plain);
-          setLyricsInstrumental(Boolean(res.instrumental));
-        })
-        .finally(() => setLyricsLoading(false));
+      if (
+        track.videoId.startsWith("local_") ||
+        track.videoId.startsWith("kjv_") ||
+        track.videoId.startsWith("web_")
+      ) {
+        setLyricsLoading(false);
+      } else {
+        setLyricsLoading(true);
+        fetchLyrics(track.title, track.artist, track.durationSeconds)
+          .then((res) => {
+            setLyricsSynced(res.synced);
+            setLyricsPlain(res.plain);
+            setLyricsInstrumental(Boolean(res.instrumental));
+          })
+          .finally(() => setLyricsLoading(false));
+      }
 
       try {
         const streamUrl =
@@ -482,6 +504,133 @@ export default function App() {
       player.play();
     }
   }, [isPlaying, player]);
+
+  const handleDownloadTrack = useCallback(
+    async (track: TrackItem, isVideo = false) => {
+      if (Platform.OS === "web") {
+        const webUrl =
+          track.audioUrl ||
+          `${
+            process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000"
+          }/api/download?videoId=${encodeURIComponent(
+            track.videoId
+          )}&title=${encodeURIComponent(track.title)}`;
+        Linking.openURL(webUrl).catch(() => {});
+        return;
+      }
+      if (downloadingIds[track.videoId]) return;
+      setDownloadingIds((prev) => ({ ...prev, [track.videoId]: true }));
+      setErrorMsg(null);
+      try {
+        let sourceUrl: string | null = null;
+        let ext = ".m4a";
+        if (isVideo) {
+          sourceUrl = await resolveMobileVideoUrl(track.videoId, true);
+          if (!sourceUrl) {
+            setErrorMsg(
+              "This video is HLS-only. Tap Audio Mode and download the audio instead."
+            );
+            return;
+          }
+          ext = ".mp4";
+        } else {
+          sourceUrl =
+            track.audioUrl || (await resolveMobileAudioUrl(track.videoId));
+          if (!sourceUrl) {
+            setErrorMsg("Could not resolve audio for download.");
+            return;
+          }
+          if (sourceUrl.includes(".mp3")) ext = ".mp3";
+        }
+
+        const dir = new Directory(Paths.document, "downloads");
+        if (!dir.exists) {
+          dir.create({ intermediates: true, idempotent: true });
+        }
+        const dest = new File(dir, `${track.videoId}${ext}`);
+        const saved = await File.downloadFileAsync(sourceUrl, dest, {
+          idempotent: true,
+        });
+        const offlineItem: TrackItem = {
+          ...track,
+          audioUrl: saved.uri,
+          album: isVideo ? "Offline Video" : "Offline Audio",
+        };
+        setDownloadedTracks((prev) => {
+          const next = [
+            offlineItem,
+            ...prev.filter((t) => t.videoId !== track.videoId),
+          ];
+          AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(next)).catch(
+            () => {}
+          );
+          return next;
+        });
+      } catch {
+        setErrorMsg("Download failed. Check your connection and try again.");
+      } finally {
+        setDownloadingIds((prev) => {
+          const next = { ...prev };
+          delete next[track.videoId];
+          return next;
+        });
+      }
+    },
+    [downloadingIds]
+  );
+
+  const handleRemoveDownload = useCallback((videoId: string) => {
+    setDownloadedTracks((prev) => {
+      const target = prev.find((t) => t.videoId === videoId);
+      if (target?.audioUrl && target.audioUrl.startsWith("file://")) {
+        try {
+          const f = new File(target.audioUrl);
+          if (f.exists) f.delete();
+        } catch {}
+      }
+      const next = prev.filter((t) => t.videoId !== videoId);
+      AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleImportLocalAudio = useCallback(async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: "audio/*",
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets || res.assets.length === 0) return;
+      const imported: TrackItem[] = res.assets.map((asset, idx) => ({
+        videoId: `local_${Date.now()}_${idx}`,
+        title: asset.name.replace(/\.[^.]+$/, ""),
+        artist: "Local Device Audio",
+        album: "On Device",
+        thumbnail: "",
+        audioUrl: asset.uri,
+      }));
+      setLocalTracks((prev) => {
+        const next = [...imported, ...prev];
+        if (Platform.OS !== "web") {
+          AsyncStorage.setItem(LOCAL_KEY, JSON.stringify(next)).catch(() => {});
+        }
+        return next;
+      });
+    } catch {
+      setErrorMsg("Could not import local audio files.");
+    }
+  }, []);
+
+  const handleRemoveLocalTrack = useCallback((videoId: string) => {
+    setLocalTracks((prev) => {
+      const next = prev.filter((t) => t.videoId !== videoId);
+      if (Platform.OS !== "web") {
+        AsyncStorage.setItem(LOCAL_KEY, JSON.stringify(next)).catch(() => {});
+      }
+      return next;
+    });
+  }, []);
 
   const openVideo = useCallback(
     async (track: TrackItem) => {
@@ -1210,6 +1359,113 @@ export default function App() {
                 )}
               </View>
 
+              {/* Import Local Device Audio */}
+              <TouchableOpacity
+                onPress={handleImportLocalAudio}
+                style={styles.localImportBtn}
+              >
+                <FolderOpen size={18} color="#E8B95A" />
+                <Text style={styles.localImportText}>
+                  Import Local Music from Device
+                </Text>
+              </TouchableOpacity>
+
+              {localTracks.length > 0 && (
+                <View style={{ marginBottom: 16 }}>
+                  <Text style={styles.sectionHeading}>
+                    Local Music ({localTracks.length})
+                  </Text>
+                  {localTracks.map((item) => {
+                    const active = currentTrack?.videoId === item.videoId;
+                    return (
+                      <TouchableOpacity
+                        key={item.videoId}
+                        onPress={() => playTrack(item, localTracks)}
+                        style={[
+                          styles.listRow,
+                          active && styles.chartRowActive,
+                        ]}
+                      >
+                        <View style={[styles.listThumb, styles.plFallback]}>
+                          <Music2 size={20} color="#E8B95A" />
+                        </View>
+                        <View style={styles.listMeta}>
+                          <Text
+                            style={[
+                              styles.listTitle,
+                              active && { color: "#E8B95A" },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {item.title}
+                          </Text>
+                          <Text style={styles.listArtist} numberOfLines={1}>
+                            {item.artist}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => handleRemoveLocalTrack(item.videoId)}
+                          style={styles.rowBtn}
+                        >
+                          <Trash2 size={16} color="#8B95A7" />
+                        </TouchableOpacity>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+
+              {/* Offline Downloads */}
+              {downloadedTracks.length > 0 && (
+                <View style={{ marginBottom: 16 }}>
+                  <Text style={styles.sectionHeading}>
+                    Offline Downloads ({downloadedTracks.length})
+                  </Text>
+                  {downloadedTracks.map((item) => {
+                    const isVideoFile =
+                      item.album === "Offline Video" ||
+                      item.audioUrl?.endsWith(".mp4");
+                    return (
+                      <TouchableOpacity
+                        key={`dl_${item.videoId}`}
+                        onPress={() =>
+                          isVideoFile && item.audioUrl
+                            ? (() => {
+                                shouldAutoPlayRef.current = false;
+                                try {
+                                  player.pause();
+                                } catch {}
+                                setActiveVideo(item);
+                                setActiveVideoUrl(item.audioUrl || null);
+                              })()
+                            : playTrack(item, downloadedTracks)
+                        }
+                        style={styles.listRow}
+                      >
+                        <Image
+                          source={{ uri: item.thumbnail }}
+                          style={styles.listThumb}
+                        />
+                        <View style={styles.listMeta}>
+                          <Text style={styles.listTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={styles.listArtist} numberOfLines={1}>
+                            {item.album || "Offline"} · {item.artist}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => handleRemoveDownload(item.videoId)}
+                          style={styles.rowBtn}
+                        >
+                          <Trash2 size={16} color="#8B95A7" />
+                        </TouchableOpacity>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+
               {/* Custom Playlists */}
               {playlists.map((pl) => (
                 <TouchableOpacity
@@ -1631,6 +1887,21 @@ export default function App() {
 
                 <View style={styles.videoFooterRow}>
                   <TouchableOpacity
+                    onPress={() => handleDownloadTrack(activeVideo, true)}
+                    disabled={Boolean(downloadingIds[activeVideo.videoId])}
+                    style={styles.videoFallbackBtn}
+                  >
+                    <Text style={styles.videoFallbackText}>
+                      {downloadingIds[activeVideo.videoId]
+                        ? "Downloading..."
+                        : downloadedTracks.some(
+                              (t) => t.videoId === activeVideo.videoId
+                            )
+                          ? "Saved Offline"
+                          : "Download Video"}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
                     onPress={() =>
                       Linking.openURL(
                         `https://www.youtube.com/watch?v=${encodeURIComponent(
@@ -1644,6 +1915,48 @@ export default function App() {
                       Open in YouTube App
                     </Text>
                   </TouchableOpacity>
+                </View>
+
+                <View style={styles.upNextVideoBox}>
+                  <Text style={styles.upNextVideoHeading}>Up Next Videos</Text>
+                  <ScrollView
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={{ paddingBottom: 32 }}
+                  >
+                    {(selectedMood === "videos"
+                      ? homeTracks
+                      : categoryShelves.videos || []
+                    )
+                      .filter((v) => v.videoId !== activeVideo.videoId)
+                      .slice(0, 20)
+                      .map((v) => (
+                        <TouchableOpacity
+                          key={v.videoId}
+                          onPress={() => openVideo(v)}
+                          style={styles.upNextVideoRow}
+                        >
+                          <Image
+                            source={{ uri: v.thumbnail }}
+                            style={styles.upNextVideoThumb}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={styles.upNextVideoTitle}
+                              numberOfLines={2}
+                            >
+                              {v.title}
+                            </Text>
+                            <Text
+                              style={styles.upNextVideoArtist}
+                              numberOfLines={1}
+                            >
+                              {v.artist}
+                              {v.durationText ? ` · ${v.durationText}` : ""}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      ))}
+                  </ScrollView>
                 </View>
               </View>
             )}
@@ -1674,6 +1987,11 @@ export default function App() {
             )
           }
           onToggleLike={() => toggleLike(currentTrack)}
+          onDownloadTrack={(t) => handleDownloadTrack(t, false)}
+          isDownloaded={downloadedTracks.some(
+            (t) => t.videoId === currentTrack.videoId
+          )}
+          isDownloading={Boolean(downloadingIds[currentTrack.videoId])}
           sleepSecondsLeft={sleepSecondsLeft}
           sleepEndOfTrack={sleepEndOfTrack}
           onSetSleepTimer={handleSetSleepTimer}
@@ -2203,6 +2521,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  localImportBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#141A26",
+    borderWidth: 1,
+    borderColor: "rgba(232,185,90,0.3)",
+    borderRadius: 12,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  localImportText: {
+    color: "#E8B95A",
+    fontSize: 13,
+    fontWeight: "800",
+  },
   newPlRow: { flexDirection: "row", gap: 8, marginBottom: 14 },
   newPlInput: {
     flex: 1,
@@ -2342,24 +2677,64 @@ const styles = StyleSheet.create({
     width: "100%",
     aspectRatio: 16 / 9,
     backgroundColor: "#000000",
-    marginTop: 24,
+    marginTop: 8,
   },
   videoFooterRow: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(255,255,255,0.08)",
   },
   videoFallbackBtn: {
     backgroundColor: "rgba(255,255,255,0.08)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.14)",
-    paddingHorizontal: 16,
-    paddingVertical: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 10,
   },
   videoFallbackText: {
     color: "#CBD5E1",
     fontSize: 12,
     fontWeight: "700",
+  },
+  upNextVideoBox: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+  },
+  upNextVideoHeading: {
+    color: "#E8B95A",
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+    marginBottom: 10,
+  },
+  upNextVideoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 12,
+  },
+  upNextVideoThumb: {
+    width: 112,
+    height: 64,
+    borderRadius: 8,
+    backgroundColor: "#1E2636",
+  },
+  upNextVideoTitle: {
+    color: "#F8FAFC",
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 17,
+  },
+  upNextVideoArtist: {
+    color: "#8B95A7",
+    fontSize: 11,
+    marginTop: 3,
   },
 });

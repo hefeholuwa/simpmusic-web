@@ -15,7 +15,9 @@ import Slider from "@react-native-community/slider";
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronDown,
+  Download,
   Heart,
   ListMusic,
   Mic2,
@@ -49,6 +51,9 @@ interface NowPlayingSheetProps {
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
   onToggleLike: () => void;
+  onDownloadTrack?: (track: TrackItem) => void;
+  isDownloaded?: boolean;
+  isDownloading?: boolean;
   sleepSecondsLeft: number | null;
   sleepEndOfTrack: boolean;
   onSetSleepTimer: (opt: SleepTimerOption) => void;
@@ -86,6 +91,9 @@ export default function NowPlayingSheet({
   onToggleShuffle,
   onCycleRepeat,
   onToggleLike,
+  onDownloadTrack,
+  isDownloaded,
+  isDownloading,
   sleepSecondsLeft,
   sleepEndOfTrack,
   onSetSleepTimer,
@@ -271,6 +279,22 @@ export default function NowPlayingSheet({
                       {track.artist}
                     </Text>
                   </View>
+                  {onDownloadTrack && (
+                    <TouchableOpacity
+                      onPress={() => onDownloadTrack(track)}
+                      disabled={Boolean(isDownloading)}
+                      style={styles.likePill}
+                    >
+                      {isDownloaded ? (
+                        <Check size={21} color="#F5C451" />
+                      ) : (
+                        <Download
+                          size={21}
+                          color={isDownloading ? "#F5C451" : "#FFFFFF"}
+                        />
+                      )}
+                    </TouchableOpacity>
+                  )}
                   <TouchableOpacity
                     onPress={onToggleLike}
                     style={styles.likePill}

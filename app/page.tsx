@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Disc3,
   Download,
+  FolderOpen,
   Heart,
   Home,
   Library,
@@ -161,6 +162,8 @@ export default function SimpMusicWebPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [likedTracks, setLikedTracks] = useState<TrackItem[]>([]);
+  const [localTracks, setLocalTracks] = useState<TrackItem[]>([]);
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const [recentTracks, setRecentTracks] = useState<TrackItem[]>([]);
   const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
@@ -576,15 +579,39 @@ export default function SimpMusicWebPage() {
     });
   }, []);
 
+  const handleImportLocalFiles = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0) return;
+      const imported: TrackItem[] = Array.from(files).map((file, idx) => ({
+        videoId: `local_${Date.now()}_${idx}`,
+        title: file.name.replace(/\.[^.]+$/, ""),
+        artist: "Local Device Audio",
+        album: "On Computer",
+        thumbnail: "",
+        audioUrl: URL.createObjectURL(file),
+      }));
+      setLocalTracks((prev) => [...imported, ...prev]);
+      e.target.value = "";
+    },
+    []
+  );
+
   const handleDownloadTrack = useCallback((track: TrackItem) => {
-    const params = new URLSearchParams({
-      videoId: track.videoId,
-      title: track.title,
-      artist: track.artist,
-    });
     const link = document.createElement("a");
-    link.href = `/api/download?${params.toString()}`;
-    link.download = `${track.artist} - ${track.title}.m4a`;
+    if (track.audioUrl) {
+      link.href = track.audioUrl;
+      link.download = `${track.title}.mp3`;
+      link.target = "_blank";
+    } else {
+      const params = new URLSearchParams({
+        videoId: track.videoId,
+        title: track.title,
+        artist: track.artist,
+      });
+      link.href = `/api/download?${params.toString()}`;
+      link.download = `${track.artist} - ${track.title}.m4a`;
+    }
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1532,22 +1559,75 @@ export default function SimpMusicWebPage() {
               /* Search, Library & Custom Playlist Track Table */
               <div className="space-y-6">
                 {navTab === "library" ? (
-                  <div className="flex flex-col sm:flex-row sm:items-end gap-5 pb-2">
-                    <div className="w-36 h-36 sm:w-44 sm:h-44 rounded-md bg-gradient-to-br from-[#450af5] via-[#7c5df9] to-[#c4efd9] flex items-center justify-center shadow-2xl shrink-0">
-                      <Heart className="w-16 h-16 fill-white text-white" />
+                  <div className="space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 pb-2">
+                      <div className="flex flex-col sm:flex-row sm:items-end gap-5">
+                        <div className="w-36 h-36 sm:w-44 sm:h-44 rounded-md bg-gradient-to-br from-[#450af5] via-[#7c5df9] to-[#c4efd9] flex items-center justify-center shadow-2xl shrink-0">
+                          <Heart className="w-16 h-16 fill-white text-white" />
+                        </div>
+                        <div>
+                          <span className="text-xs font-semibold uppercase tracking-wider text-white/80">
+                            Playlist
+                          </span>
+                          <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight mt-1">
+                            Liked Songs
+                          </h2>
+                          <p className="text-sm text-[#b3b3b3] mt-2 font-medium">
+                            {likedTracks.length}{" "}
+                            {likedTracks.length === 1 ? "song" : "songs"}
+                          </p>
+                        </div>
+                      </div>
+                      <div>
+                        <input
+                          ref={localFileInputRef}
+                          type="file"
+                          accept="audio/*"
+                          multiple
+                          className="hidden"
+                          onChange={handleImportLocalFiles}
+                        />
+                        <button
+                          onClick={() => localFileInputRef.current?.click()}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#1DB954] hover:bg-[#1ed760] text-black text-xs font-bold transition cursor-pointer"
+                        >
+                          <FolderOpen className="w-4 h-4" />
+                          Import Local Audio
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-xs font-semibold uppercase tracking-wider text-white/80">
-                        Playlist
-                      </span>
-                      <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight mt-1">
-                        Liked Songs
-                      </h2>
-                      <p className="text-sm text-[#b3b3b3] mt-2 font-medium">
-                        {likedTracks.length}{" "}
-                        {likedTracks.length === 1 ? "song" : "songs"}
-                      </p>
-                    </div>
+
+                    {localTracks.length > 0 && (
+                      <div className="rounded-xl bg-[#181818] border border-white/10 p-4 space-y-2">
+                        <h3 className="text-sm font-bold text-white">
+                          Local Music ({localTracks.length})
+                        </h3>
+                        <div className="space-y-1">
+                          {localTracks.map((lt) => {
+                            const isActive =
+                              currentTrack?.videoId === lt.videoId;
+                            return (
+                              <button
+                                key={lt.videoId}
+                                onClick={() => playTrack(lt, localTracks)}
+                                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-left transition cursor-pointer ${
+                                  isActive
+                                    ? "bg-white/15 text-[#1DB954]"
+                                    : "hover:bg-white/[0.06] text-white"
+                                }`}
+                              >
+                                <span className="text-xs font-semibold truncate pr-4">
+                                  {lt.title}
+                                </span>
+                                <span className="text-[11px] text-[#b3b3b3] shrink-0">
+                                  Local File
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : navTab === "playlist" && activePlaylist ? (
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 pb-2">
@@ -2127,6 +2207,12 @@ export default function SimpMusicWebPage() {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
+                  onClick={() => handleDownloadTrack(activeVideo)}
+                  className="px-3 py-1.5 rounded-full bg-white/10 text-white hover:bg-white/20 text-xs font-bold cursor-pointer"
+                >
+                  Download Audio
+                </button>
+                <button
                   onClick={() => {
                     const t = activeVideo;
                     setActiveVideo(null);
@@ -2155,6 +2241,40 @@ export default function SimpMusicWebPage() {
                 allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
                 allowFullScreen
               />
+            </div>
+            <div className="p-4 border-t border-white/10 max-h-56 overflow-y-auto">
+              <h5 className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] mb-2.5">
+                Up Next Videos
+              </h5>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(selectedMood === "videos"
+                  ? homeTracks
+                  : categoryShelves.videos || []
+                )
+                  .filter((v) => v.videoId !== activeVideo.videoId)
+                  .slice(0, 12)
+                  .map((v) => (
+                    <button
+                      key={v.videoId}
+                      onClick={() => openVideo(v)}
+                      className="flex items-center gap-3 p-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-left transition cursor-pointer"
+                    >
+                      <ArtworkImage
+                        src={v.thumbnail}
+                        alt={v.title}
+                        className="w-20 h-12 rounded object-cover shrink-0 bg-[#282828]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-white line-clamp-2">
+                          {v.title}
+                        </div>
+                        <div className="text-[11px] text-[#b3b3b3] truncate mt-0.5">
+                          {v.artist}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+              </div>
             </div>
           </div>
         </div>

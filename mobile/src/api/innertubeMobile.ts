@@ -609,7 +609,8 @@ export async function resolveMobileAudioUrl(
 }
 
 export async function resolveMobileVideoUrl(
-  videoId: string
+  videoId: string,
+  progressiveOnly = false
 ): Promise<string | null> {
   if (Platform.OS === "web") return null;
 
@@ -656,9 +657,11 @@ export async function resolveMobileVideoUrl(
       );
       if (progPlayable?.url) return progPlayable.url;
 
-      const hls = data?.streamingData?.hlsManifestUrl;
-      if (typeof hls === "string" && hls.startsWith("http")) {
-        return hls;
+      if (!progressiveOnly) {
+        const hls = data?.streamingData?.hlsManifestUrl;
+        if (typeof hls === "string" && hls.startsWith("http")) {
+          return hls;
+        }
       }
     } catch {
       // Try next client
