@@ -607,3 +607,62 @@ export async function resolveMobileAudioUrl(
   }
   return null;
 }
+
+export async function resolveMobileVideoUrl(
+  videoId: string
+): Promise<string | null> {
+  if (Platform.OS === "web") return null;
+
+  const visitorData = await getVisitorData();
+  const attempts = [
+    {
+      client: VISIONOS_CONTEXT.client,
+      ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    },
+    {
+      client: IOS_CONTEXT.client,
+      ua: IOS_USER_AGENT,
+    },
+  ];
+
+  for (const attempt of attempts) {
+    try {
+      const res = await fetch(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": attempt.ua,
+            ...(visitorData ? { "X-Goog-Visitor-Id": visitorData } : {}),
+          },
+          body: JSON.stringify({
+            context: {
+              client: {
+                ...attempt.client,
+                ...(visitorData ? { visitorData } : {}),
+              },
+            },
+            videoId,
+          }),
+        }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const progressive: any[] = data?.streamingData?.formats || [];
+      const progPlayable = progressive.find(
+        (f) => typeof f?.url === "string" && f.url
+      );
+      if (progPlayable?.url) return progPlayable.url;
+
+      const hls = data?.streamingData?.hlsManifestUrl;
+      if (typeof hls === "string" && hls.startsWith("http")) {
+        return hls;
+      }
+    } catch {
+      // Try next client
+    }
+  }
+  return null;
+}

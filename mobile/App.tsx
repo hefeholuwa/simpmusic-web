@@ -50,6 +50,7 @@ import type {
 import {
   fetchMobileHomeFeed,
   resolveMobileAudioUrl,
+  resolveMobileVideoUrl,
   searchMobileSongs,
 } from "./src/api/innertubeMobile";
 import { fetchLyrics } from "./src/api/lyricsMobile";
@@ -169,6 +170,8 @@ export default function App() {
   const [repeatMode, setRepeatMode] = useState<"off" | "all" | "one">("off");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [activeVideo, setActiveVideo] = useState<TrackItem | null>(null);
+  const [activeVideoUrl, setActiveVideoUrl] = useState<string | null>(null);
+  const [loadingVideoUrl, setLoadingVideoUrl] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const playRequestIdRef = useRef(0);
   const shouldAutoPlayRef = useRef(false);
@@ -481,12 +484,22 @@ export default function App() {
   }, [isPlaying, player]);
 
   const openVideo = useCallback(
-    (track: TrackItem) => {
+    async (track: TrackItem) => {
       shouldAutoPlayRef.current = false;
       try {
         player.pause();
       } catch {}
       setActiveVideo(track);
+      setActiveVideoUrl(null);
+      if (Platform.OS !== "web") {
+        setLoadingVideoUrl(true);
+        try {
+          const directUrl = await resolveMobileVideoUrl(track.videoId);
+          setActiveVideoUrl(directUrl);
+        } finally {
+          setLoadingVideoUrl(false);
+        }
+      }
     },
     [player]
   );
@@ -1575,6 +1588,26 @@ export default function App() {
                       style={{ width: "100%", height: "100%", border: 0 }}
                       allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
                       allowFullScreen
+                    />
+                  ) : loadingVideoUrl ? (
+                    <View style={styles.centerLoader}>
+                      <ActivityIndicator size="large" color="#E8B95A" />
+                    </View>
+                  ) : activeVideoUrl ? (
+                    <WebView
+                      source={{
+                        html: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0"><style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain;background:#000}</style><script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script></head><body><video id="v" controls autoplay playsinline></video><script>var v=document.getElementById("v");var u=${JSON.stringify(
+                          activeVideoUrl
+                        )};if(u.indexOf(".m3u8")!==-1&&window.Hls&&Hls.isSupported()){var h=new Hls();h.loadSource(u);h.attachMedia(v);h.on(Hls.Events.MANIFEST_PARSED,function(){v.play().catch(function(){});});}else{v.src=u;v.play().catch(function(){});}</script></body></html>`,
+                      }}
+                      originWhitelist={["*"]}
+                      style={{ flex: 1, backgroundColor: "#000000" }}
+                      allowsFullscreenVideo
+                      allowsInlineMediaPlayback
+                      mediaPlaybackRequiresUserAction={false}
+                      javaScriptEnabled
+                      domStorageEnabled
+                      mixedContentMode="always"
                     />
                   ) : (
                     <WebView
